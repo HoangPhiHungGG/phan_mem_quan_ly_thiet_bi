@@ -17,6 +17,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { DropdownItem, DropdownMenu } from "@/components/ui/dropdown";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { Pagination } from "@/components/ui/pagination";
@@ -827,48 +828,58 @@ function Accounts({
                   {(permissions.edit ||
                     permissions.reset ||
                     permissions.activate) && (
-                    <details className="relative">
-                      <summary
-                        className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-md border hover:bg-accent"
-                        title="Thao tác khác"
-                      >
-                        <MoreVertical className="h-4 w-4" />
-                      </summary>
-                      <div className="absolute right-0 z-30 mt-1 w-52 rounded-md border bg-popover p-1 text-popover-foreground shadow-lg">
+                    <DropdownMenu
+                      align="right"
+                      trigger={({ open, toggle, ref }) => (
+                        <button
+                          ref={(element) => ref(element)}
+                          type="button"
+                          aria-label="Thao tác khác"
+                          aria-expanded={open}
+                          onClick={toggle}
+                          className="flex h-8 w-8 items-center justify-center rounded-md border hover:bg-accent"
+                          title="Thao tác khác"
+                        >
+                          <MoreVertical className="h-4 w-4" />
+                        </button>
+                      )}
+                    >
+                      {(close) => (
+                        <>
                         {permissions.edit && (
-                          <MenuAction onClick={() => edit(row)}>
+                          <DropdownItem onClick={() => { close(); edit(row); }}>
                             Sửa thông tin tài khoản
-                          </MenuAction>
+                          </DropdownItem>
                         )}
-                        <MenuAction onClick={() => edit(row)}>
+                        <DropdownItem onClick={() => { close(); edit(row); }}>
                           Xem quyền
-                        </MenuAction>
+                        </DropdownItem>
                         {permissions.reset && (
-                          <MenuAction onClick={() => reset(row)}>
-                            <KeyRound />
+                          <DropdownItem icon={<KeyRound />} onClick={() => { close(); reset(row); }}>
                             Reset mật khẩu
-                          </MenuAction>
+                          </DropdownItem>
                         )}
                         {permissions.activate &&
                           row.id !== me &&
                           ["ACTIVE", "LOCKED"].includes(row.status) && (
-                            <MenuAction
-                              onClick={() => changeStatus(row, "deactivate")}
+                            <DropdownItem
+                              onClick={() => { close(); changeStatus(row, "deactivate"); }}
                             >
                               Vô hiệu hóa tài khoản
-                            </MenuAction>
+                            </DropdownItem>
                           )}
                         {permissions.activate &&
                           row.id !== me &&
                           ["INACTIVE", "DISABLED"].includes(row.status) && (
-                            <MenuAction
-                              onClick={() => changeStatus(row, "activate")}
+                            <DropdownItem
+                              onClick={() => { close(); changeStatus(row, "activate"); }}
                             >
                               Kích hoạt lại
-                            </MenuAction>
+                            </DropdownItem>
                           )}
-                      </div>
-                    </details>
+                        </>
+                      )}
+                    </DropdownMenu>
                   )}
                 </div>
               </Cell>
@@ -1456,31 +1467,6 @@ function Cell({
 }) {
   return (
     <td className={cn("px-4 py-3", strong && "font-medium")}>{children}</td>
-  );
-}
-function MenuAction({
-  children,
-  onClick,
-  destructive,
-}: {
-  children: React.ReactNode;
-  onClick(): void;
-  destructive?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={(event) => {
-        onClick();
-        event.currentTarget.closest("details")?.removeAttribute("open");
-      }}
-      className={cn(
-        "flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm hover:bg-accent",
-        destructive && "text-destructive hover:bg-destructive/10",
-      )}
-    >
-      {children}
-    </button>
   );
 }
 function Field({
