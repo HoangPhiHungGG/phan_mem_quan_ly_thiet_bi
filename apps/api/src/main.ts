@@ -5,6 +5,7 @@ import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import { json, urlencoded } from "express";
 import { AppModule } from "./app.module";
 import { detectLANIPs, pickPrimaryLAN } from "./lan-ip-detector";
+import { getAllowedOrigins } from "./auth/origins";
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bodyParser: false });
@@ -19,20 +20,11 @@ async function bootstrap() {
   // Phát hiện địa chỉ IPv4 LAN hiện tại để cấu hình CORS động và hiển thị link truy cập.
   const lanIPs = detectLANIPs();
   const primaryLAN = pickPrimaryLAN(lanIPs);
-  const lanOrigin = primaryLAN ? `http://${primaryLAN.address}:3000` : null;
-
-  // CORS - chỉ cho phép origin được cấu hình cùng với IP LAN tự động phát hiện.
-  const configuredOrigins = (
-    config.get<string>("CORS_ORIGINS") ?? "http://localhost:3000"
-  )
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-
-  // Thêm origin Frontend theo IP LAN phát hiện (nếu chưa có) để cho phép máy khách LAN gọi API.
-  const corsOrigins = [
-    ...new Set([...configuredOrigins, ...(lanOrigin ? [lanOrigin] : [])]),
-  ];
+  // Dùng chung allowlist với auth guard để IP LAN không bị chặn ở cấp request.
+  const corsOrigins = getAllowedOrigins(
+    config.get<string>("CORS_ORIGINS"),
+    lanIPs.map(({ address }) => address),
+  );
 
   app.enableCors({
     origin: corsOrigins,

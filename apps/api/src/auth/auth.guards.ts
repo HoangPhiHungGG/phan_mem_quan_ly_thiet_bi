@@ -17,6 +17,7 @@ import {
   SESSION_COOKIE,
 } from "./auth.constants";
 import { getCookie } from "./cookies";
+import { getAllowedOrigins } from "./origins";
 import type { AuthenticatedRequest } from "./auth.types";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -31,10 +32,7 @@ export class SessionAuthGuard implements CanActivate {
     config: ConfigService,
   ) {
     this.allowedOrigins = new Set(
-      (config.get<string>("CORS_ORIGINS") ?? "http://localhost:3000")
-        .split(",")
-        .map((origin) => origin.trim())
-        .filter(Boolean),
+      getAllowedOrigins(config.get<string>("CORS_ORIGINS")),
     );
   }
 

@@ -72,6 +72,10 @@ export async function apiFetch<T>(
       ? payload.message.join(" ")
       : (payload.error?.message ?? payload.message);
     const knownMessages: Record<string, string> = {
+      ORIGIN_NOT_ALLOWED:
+        "Địa chỉ truy cập này chưa được máy chủ cho phép. Hãy dùng IP LAN được máy chủ hiển thị hoặc kiểm tra cấu hình CORS_ORIGINS.",
+      CSRF_INVALID:
+        "Phiên bảo mật không hợp lệ hoặc đã hết hạn. Hãy tải lại trang và đăng nhập lại.",
       WAREHOUSE_REFERENCE_INVALID:
         "Kho nhập không hợp lệ hoặc đã ngừng sử dụng.",
       OPENING_SOURCE_AND_REASON_REQUIRED:
