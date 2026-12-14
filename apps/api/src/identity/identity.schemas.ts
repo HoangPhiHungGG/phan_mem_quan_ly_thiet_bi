@@ -14,7 +14,7 @@ export const PERMISSION_GROUPS = [
     permissions: [
       { code: "parts.read", label: "Xem" },
       { code: "parts.manage", label: "Quản lý tồn kho" },
-      { code: "components.import", label: "Import Excel" },
+      { code: "components.import", label: "Nhập dữ liệu từ Excel" },
     ],
   },
   {
@@ -26,7 +26,7 @@ export const PERMISSION_GROUPS = [
     permissions: [
       { code: "devices.read", label: "Xem" },
       { code: "devices.manage", label: "Tạo, sửa và xóa" },
-      { code: "devices.import", label: "Import Excel" },
+      { code: "devices.import", label: "Nhập dữ liệu từ Excel" },
     ],
   },
   {

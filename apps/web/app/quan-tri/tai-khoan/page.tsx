@@ -564,6 +564,7 @@ export default function UsersAdminPage() {
         {editingUser && (
           <UserForm
             user={editingUser}
+            groups={groups}
             busy={busy}
             submit={saveUser}
             editable={can("users.update", "users.manage")}
@@ -1095,22 +1096,42 @@ function CreateForm({
 }
 function UserForm({
   user,
+  groups,
   busy,
   submit,
   editable,
 }: {
   user: UserRow;
+  groups: PermissionGroup[];
   busy: boolean;
   submit(e: FormEvent<HTMLFormElement>): void;
   editable: boolean;
 }) {
-  const effectivePermissions = [
-    ...new Set(
-      user.assignments.flatMap(
-        (assignment) => assignment.roleId?.permissions ?? [],
-      ),
+  const effectivePermissions = new Set(
+    user.assignments.flatMap(
+      (assignment) => assignment.roleId?.permissions ?? [],
     ),
+  );
+  const effectiveGroups = groups
+    .map((group) => ({
+      ...group,
+      permissions: group.permissions.filter((permission) =>
+        effectivePermissions.has(permission.code),
+      ),
+    }))
+    .filter((group) => group.permissions.length > 0);
+  const legacyLabels = [
+    { code: "account.read.self", module: "Tài khoản", label: "Xem thông tin cá nhân" },
+    { code: "users.read", module: "Quản trị", label: "Xem tài khoản" },
+    { code: "users.manage", module: "Quản trị", label: "Quản lý tài khoản" },
+    { code: "roles.read", module: "Quản trị", label: "Xem vai trò" },
   ];
+  for (const permission of legacyLabels) {
+    if (!effectivePermissions.has(permission.code)) continue;
+    const group = effectiveGroups.find((item) => item.module === permission.module);
+    if (group) group.permissions.push(permission);
+    else effectiveGroups.push({ module: permission.module, permissions: [permission] });
+  }
   return (
     <form onSubmit={submit} className="space-y-4">
       <div className="grid gap-3 rounded-md bg-muted/50 p-3 sm:grid-cols-2">
@@ -1130,17 +1151,39 @@ function UserForm({
       </Field>
       <div>
         <p className="mb-2 text-sm font-medium">Quyền hiệu lực hiện tại</p>
-        <div className="flex max-h-32 flex-wrap gap-1 overflow-y-auto rounded-md border p-2">
-          {effectivePermissions.length ? (
-            effectivePermissions.map((permission) => (
-              <Badge key={permission} variant="outline">
-                {permission}
-              </Badge>
+        <div className="max-h-56 space-y-3 overflow-y-auto rounded-md border p-3">
+          {effectiveGroups.length ? (
+            effectiveGroups.map((group) => (
+              <fieldset key={group.module}>
+                <legend className="mb-1 text-xs font-semibold text-muted-foreground">
+                  {group.module}
+                </legend>
+                <div className="grid gap-1 sm:grid-cols-2">
+                  {group.permissions.map((permission) => (
+                    <label
+                      key={permission.code}
+                      className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm"
+                    >
+                      <input
+                        type="checkbox"
+                        checked
+                        disabled
+                        readOnly
+                        aria-label={`${group.module}: ${permission.label}`}
+                      />
+                      <span>{permission.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
             ))
           ) : (
             <span className="text-sm text-muted-foreground">Chưa có quyền</span>
           )}
         </div>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Quyền được cấp theo vai trò. Chọn “Sửa vai trò” để thay đổi quyền của tài khoản.
+        </p>
       </div>
       {editable && <Button disabled={busy}>Lưu thay đổi</Button>}
     </form>
@@ -1382,9 +1425,6 @@ function RoleForm({
                   />
                   <span>
                     {p.label}
-                    <small className="block text-muted-foreground">
-                      {p.code}
-                    </small>
                   </span>
                 </label>
               ))}
