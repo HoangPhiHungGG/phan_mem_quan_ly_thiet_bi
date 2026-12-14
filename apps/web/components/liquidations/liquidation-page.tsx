@@ -247,7 +247,7 @@ export function LiquidationPage() {
           })),
     );
   };
-  const options = (_line: EditLine) => [
+  const options = () => [
     ...eligible.devices.map((d) => ({
       value: d._id,
       label: `${d.assetCode} · ${d.modelId?.name ?? "Thiết bị"}${d.serial ? ` · ${d.serial}` : ""}`,
@@ -690,7 +690,7 @@ export function LiquidationPage() {
                     value={line.targetId}
                     required
                     placeholder="Chọn tài sản"
-                    options={options(line)}
+                    options={options()}
                     onChange={(e) =>
                       setLines((x) =>
                         x.map((v, n) =>

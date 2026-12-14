@@ -1,5 +1,5 @@
 import { ConfigModule } from "@nestjs/config";
-import { Connection, createConnection } from "mongoose";
+import { Connection, createConnection, Types } from "mongoose";
 
 const TARGETS = [
   { code: "T0001", position: "Trưởng Phòng IT", department: "IT" },
@@ -11,6 +11,13 @@ const TARGETS = [
   },
 ] as const;
 
+type DepartmentRow = { _id: Types.ObjectId; name: string };
+type PositionRow = {
+  _id: Types.ObjectId;
+  code: string;
+  departmentId?: Types.ObjectId | string | null;
+};
+
 async function migrate(connection: Connection, apply: boolean) {
   const departments = connection.collection("departments");
   const positions = connection.collection("positions");
@@ -21,24 +28,24 @@ async function migrate(connection: Connection, apply: boolean) {
     positionId: string;
     departmentId: string;
     currentDepartmentId?: string;
-    currentDepartmentObjectId?: unknown;
-    positionObjectId: unknown;
-    departmentObjectId: unknown;
+    currentDepartmentObjectId?: Types.ObjectId | string | null;
+    positionObjectId: Types.ObjectId;
+    departmentObjectId: Types.ObjectId;
   }>;
 
   // Resolve every reference before writing anything. Ambiguous or missing data
   // aborts the migration, and this script never creates department records.
   for (const target of TARGETS) {
-    const departmentMatches = await departments
+    const departmentMatches = (await departments
       .find({ name: new RegExp(`^\\s*(?:Phòng\\s+)?${target.department}\\s*$`, "i") })
-      .toArray();
+      .toArray()) as unknown as DepartmentRow[];
     if (departmentMatches.length !== 1)
       throw new Error(
         `${target.department}: expected exactly one existing department, found ${departmentMatches.length}; no changes applied.`,
       );
-    const positionMatches = await positions
+    const positionMatches = (await positions
       .find({ code: target.code })
-      .toArray();
+      .toArray()) as unknown as PositionRow[];
     if (positionMatches.length !== 1)
       throw new Error(
         `${target.code}: expected exactly one position, found ${positionMatches.length}; no changes applied.`,
@@ -51,7 +58,10 @@ async function migrate(connection: Connection, apply: boolean) {
       department: String(department.name),
       positionId: String(position._id),
       departmentId: String(department._id),
-      currentDepartmentId: position.departmentId?.toString(),
+      currentDepartmentId:
+        position.departmentId instanceof Types.ObjectId
+          ? position.departmentId.toHexString()
+          : position.departmentId ?? undefined,
       currentDepartmentObjectId: position.departmentId,
       positionObjectId: position._id,
       departmentObjectId: department._id,
@@ -75,10 +85,14 @@ async function migrate(connection: Connection, apply: boolean) {
         throw new Error(`${item.code} changed during migration; stopped safely.`);
     }
   }
-  return plan.map(({ currentDepartmentId, positionObjectId: _positionId, departmentObjectId: _departmentId, currentDepartmentObjectId: _oldDepartmentId, ...item }) => ({
-    ...item,
-    previousDepartmentId: currentDepartmentId,
-    changed: currentDepartmentId !== item.departmentId,
+  return plan.map((item) => ({
+    code: item.code,
+    position: item.position,
+    department: item.department,
+    positionId: item.positionId,
+    departmentId: item.departmentId,
+    previousDepartmentId: item.currentDepartmentId,
+    changed: item.currentDepartmentId !== item.departmentId,
   }));
 }
 

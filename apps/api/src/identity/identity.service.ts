@@ -17,7 +17,6 @@ import { AuditLog } from "../auth/auth.schemas";
 import { Keeper, Position } from "../catalog/catalog.schemas";
 import type {
   AssignRoleDto,
-  AssignUserRoleDto,
   CreateDepartmentDto,
   CreateRoleDto,
   CreateUserDto,
@@ -27,7 +26,6 @@ import type {
   UpdateDepartmentDto,
   UpdateRoleDto,
   UpdateUserDto,
-  UpdateUserStatusDto,
   UpdateWarehouseDto,
 } from "./identity.dto";
 import {

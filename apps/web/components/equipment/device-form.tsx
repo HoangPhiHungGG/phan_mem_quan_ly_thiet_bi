@@ -16,7 +16,6 @@ import {
   DEVICE_GROUP_LABELS,
   DEVICE_TYPE_LABELS,
   FILTERABLE_USAGE_STATUSES,
-  USAGE_STATUS_LABELS,
   type CatalogOption,
 } from "@/lib/catalogs";
 
@@ -123,7 +122,6 @@ function SectionHeading({
 export function DeviceForm({
   mode,
   initialValues,
-  readOnlyUsage,
   opts,
   canManageCatalog,
   onOptionCreated,
@@ -134,12 +132,6 @@ export function DeviceForm({
 }: {
   mode: "create" | "edit";
   initialValues: Partial<DeviceFormValues>;
-  readOnlyUsage?: {
-    usageStatus?: string;
-    warehouseName?: string;
-    departmentName?: string;
-    keeperName?: string;
-  };
   opts: Record<string, CatalogOption[]>;
   canManageCatalog: boolean;
   onOptionCreated: (key: string, option: CatalogOption) => void;

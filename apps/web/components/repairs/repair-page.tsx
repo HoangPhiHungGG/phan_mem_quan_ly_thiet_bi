@@ -7,7 +7,6 @@ import {
   FilePenLine,
   Loader2,
   Play,
-  Plus,
   Printer,
   Trash2,
   Wrench,

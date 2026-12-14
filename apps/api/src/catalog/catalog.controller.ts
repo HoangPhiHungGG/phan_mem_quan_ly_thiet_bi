@@ -141,12 +141,25 @@ export class CatalogController {
     @Param("id") positionId: string,
     @Body("departmentId") departmentId: string,
   ) {
-    const position = await this.catalog.get("positions", positionId);
-    const positionData: any = (position as any).data || position;
-    if (!positionData.departmentId) {
+    const result = await this.catalog.get("positions", positionId);
+    const position = result.data as unknown as {
+      departmentId?:
+        | Types.ObjectId
+        | { _id?: Types.ObjectId | string }
+        | string
+        | null;
+    };
+    const reference = position.departmentId;
+    if (!reference) {
       return { valid: false, message: "Chức vụ chưa được gán phòng ban" };
     }
-    if (positionData.departmentId.toString() !== departmentId) {
+    const linkedDepartmentId =
+      typeof reference === "string"
+        ? reference
+        : reference instanceof Types.ObjectId
+          ? reference.toHexString()
+          : reference._id?.toString();
+    if (linkedDepartmentId !== departmentId) {
       return { valid: false, message: "Chức vụ không thuộc phòng ban này" };
     }
     return { valid: true };

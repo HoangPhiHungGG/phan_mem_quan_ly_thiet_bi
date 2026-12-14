@@ -58,6 +58,7 @@ export class DisplayCodeService {
         { $inc: { seq: 1 } },
         { new: true },
       );
+      if (!counter) throw new Error(`DISPLAY_CODE_COUNTER_MISSING:${key}`);
       const code = formatDisplayCode(prefix, counter.seq);
       if (!(await isTaken(code))) return code;
     }

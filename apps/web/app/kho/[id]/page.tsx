@@ -7,7 +7,6 @@ import {
   ArrowLeft,
   CheckCircle2,
   Eye,
-  History,
   Laptop,
   PackageCheck,
   RefreshCw,

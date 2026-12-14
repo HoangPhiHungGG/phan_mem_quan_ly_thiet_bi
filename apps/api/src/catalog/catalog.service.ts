@@ -516,7 +516,7 @@ export class CatalogService implements OnModuleInit {
         throw new BadRequestException({ code: "DEPARTMENT_REQUIRED" });
       if (doc.positionId && doc.departmentId) {
         const position = await this.positions.findById(doc.positionId).exec();
-        if (!position || position.departmentId?.toString() !== doc.departmentId.toString()) {
+        if (!position || position.departmentId?.toString() !== input.departmentId) {
           throw new BadRequestException({
             code: "POSITION_DEPARTMENT_MISMATCH",
             message: "Chức vụ không thuộc phòng ban của nhân viên",
@@ -767,7 +767,7 @@ export class CatalogService implements OnModuleInit {
       // Validate position-department consistency
       if (update.positionId && update.departmentId) {
         const position = await this.positions.findById(update.positionId).exec();
-        if (!position || position.departmentId?.toString() !== update.departmentId.toString()) {
+        if (!position || position.departmentId?.toString() !== input.departmentId) {
           throw new BadRequestException({
             code: "POSITION_DEPARTMENT_MISMATCH",
             message: "Chức vụ không thuộc phòng ban của nhân viên",
@@ -790,7 +790,7 @@ export class CatalogService implements OnModuleInit {
         const keeper = await this.keepers.findById(id).exec();
         if (keeper?.positionId) {
           const position = await this.positions.findById(keeper.positionId).exec();
-          if (!position || position.departmentId?.toString() !== update.departmentId.toString())
+          if (!position || position.departmentId?.toString() !== input.departmentId)
             update.positionId = undefined;
         }
       }
