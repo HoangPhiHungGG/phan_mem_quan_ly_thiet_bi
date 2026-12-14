@@ -774,7 +774,11 @@ function Accounts({
                   <Button size="sm" variant="outline" onClick={() => edit(row)}>
                     Chi tiết
                   </Button>
-                  {permissions.assign && (
+                  {permissions.assign &&
+                    !row.assignments.some(
+                      (assignment) =>
+                        assignment.roleId?.code === "SYSTEM_ADMIN",
+                    ) && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -935,9 +939,23 @@ function Roles({
               </Badge>
             </Cell>
             <Cell>
-              <Button size="sm" variant="outline" onClick={() => edit(role)}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!canManage || role.code === "SYSTEM_ADMIN"}
+                onClick={() => edit(role)}
+                title={
+                  role.code === "SYSTEM_ADMIN"
+                    ? "Vai trò quản trị tối cao được bảo vệ cố định"
+                    : undefined
+                }
+              >
                 <ShieldCheck />
-                {canManage ? "Sửa quyền" : "Xem quyền"}
+                {role.code === "SYSTEM_ADMIN"
+                  ? "Quyền tối cao đã khóa"
+                  : canManage
+                    ? "Sửa quyền"
+                    : "Xem quyền"}
               </Button>
             </Cell>
           </tr>

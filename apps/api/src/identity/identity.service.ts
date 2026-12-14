@@ -579,6 +579,9 @@ export class IdentityService implements OnModuleInit {
       throw new NotFoundException({ code: "RESOURCE_NOT_FOUND" });
     const role = await this.roles.findById(id).exec();
     if (!role) throw new NotFoundException({ code: "RESOURCE_NOT_FOUND" });
+    if (role.code === "SYSTEM_ADMIN" && input.permissions !== undefined) {
+      throw new ForbiddenException({ code: "SYSTEM_ADMIN_ROLE_PROTECTED" });
+    }
     if (input.permissions) this.assertPermissionDependencies(input.permissions);
     if (
       role.code === "SYSTEM_ADMIN" &&
@@ -657,6 +660,7 @@ export class IdentityService implements OnModuleInit {
     ]);
     if (!user || !role)
       throw new NotFoundException({ code: "REFERENCE_NOT_FOUND" });
+    await this.assertSystemAdminAccountProtected(user._id);
     await Promise.all(
       input.scope.departmentIds.map((id) => this.assertActiveDepartment(id)),
     );
@@ -695,6 +699,7 @@ export class IdentityService implements OnModuleInit {
       });
       if (!assignment)
         throw new NotFoundException({ code: "RESOURCE_NOT_FOUND" });
+      await this.assertSystemAdminAccountProtected(assignment.userId);
       await this.assertNotLastAdmin(
         String(assignment.userId),
         String(assignment.roleId),
@@ -732,6 +737,7 @@ export class IdentityService implements OnModuleInit {
     if (!user) throw new NotFoundException({ code: "RESOURCE_NOT_FOUND" });
     if (!role)
       throw new BadRequestException({ code: "ROLE_REFERENCE_INVALID" });
+    await this.assertSystemAdminAccountProtected(user._id);
     await this.assertNotLastAdmin(userId, undefined, role.code);
     const now = new Date();
     const session = await this.connection.startSession();
@@ -829,6 +835,25 @@ export class IdentityService implements OnModuleInit {
     });
     if (activeAdmins <= 1)
       throw new ConflictException({ code: "LAST_ADMIN_PROTECTED" });
+  }
+
+  private async assertSystemAdminAccountProtected(userId: Types.ObjectId | string) {
+    const adminRole = await this.roles
+      .findOne({ code: "SYSTEM_ADMIN" })
+      .select("_id")
+      .lean()
+      .exec();
+    if (!adminRole) return;
+    const isSystemAdmin = await this.assignments.exists({
+      userId,
+      roleId: adminRole._id,
+      revokedAt: { $exists: false },
+    });
+    if (isSystemAdmin) {
+      throw new ForbiddenException({
+        code: "SYSTEM_ADMIN_ACCOUNT_PROTECTED",
+      });
+    }
   }
 
   private async hasBusinessHistory(userId: Types.ObjectId): Promise<boolean> {

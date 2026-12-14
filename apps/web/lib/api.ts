@@ -289,6 +289,8 @@ export async function apiFetch<T>(
         "Một thay đổi tài khoản quản trị khác đang được xử lý. Hãy thử lại.",
       SYSTEM_ADMIN_ROLE_PROTECTED:
         "Không thể tắt hoặc thu hồi quyền của vai trò Quản trị viên.",
+      SYSTEM_ADMIN_ACCOUNT_PROTECTED:
+        "Không thể thay đổi vai trò hoặc quyền của tài khoản Quản trị viên tối cao.",
       CURRENT_PASSWORD_INVALID: "Mật khẩu hiện tại không đúng.",
       PERMISSION_DEPENDENCY_REQUIRED:
         "Cần cấp quyền Xem trước khi cấp các quyền thao tác trong cùng module.",
