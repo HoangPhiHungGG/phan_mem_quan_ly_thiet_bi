@@ -368,8 +368,6 @@ function HumanResourcesContent() {
     try {
       if (tab === "employees") {
         const body = {
-          code: value("code") || undefined,
-          employeeCode: value("employeeCode") || value("code") || undefined,
           name: value("fullName"),
           email: value("email") || undefined,
           phone: value("phone") || undefined,
@@ -1041,12 +1039,14 @@ function HumanResourcesContent() {
 
           {tab === "employees" && (
             <>
-              <Input
-                defaultValue={(editing as Employee)?.employeeCode ?? ""}
-                name="employeeCode"
-                label="Mã nhân viên *"
-                required
-              />
+              <div className="rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 sm:col-span-2">
+                <p className="text-xs font-medium text-slate-600">Mã nhân viên</p>
+                <p className="mt-0.5 text-sm font-semibold text-blue-700">
+                  {editing
+                    ? employeeCode(editing as Employee)
+                    : "Tự động cấp theo thứ tự NV001, NV002, NV003... khi lưu"}
+                </p>
+              </div>
               <Input
                 defaultValue={(editing as Employee)?.displayName ?? ""}
                 name="fullName"

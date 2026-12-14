@@ -441,7 +441,90 @@ export class CatalogService implements OnModuleInit {
               { $unset: ["__numericCode", "__department"] },
             ])
             .exec()
-        : entry.model
+        : type === "keepers"
+          ? entry.model
+              .aggregate([
+                { $match: filter },
+                {
+                  $addFields: {
+                    __employeeCodeMatch: {
+                      $regexFind: {
+                        input: {
+                          $toUpper: { $ifNull: ["$employeeCode", ""] },
+                        },
+                        regex: "([0-9]+)$",
+                      },
+                    },
+                  },
+                },
+                {
+                  $addFields: {
+                    __numericEmployeeCode: {
+                      $convert: {
+                        input: {
+                          $arrayElemAt: ["$__employeeCodeMatch.captures", 0],
+                        },
+                        to: "long",
+                        onError: -1,
+                        onNull: -1,
+                      },
+                    },
+                  },
+                },
+                {
+                  $sort: {
+                    __numericEmployeeCode: 1,
+                    employeeCode: 1,
+                    _id: 1,
+                  },
+                },
+                { $skip: (page - 1) * limit },
+                { $limit: limit },
+                {
+                  $lookup: {
+                    from: "departments",
+                    localField: "departmentId",
+                    foreignField: "_id",
+                    pipeline: [{ $project: { _id: 1, code: 1, name: 1 } }],
+                    as: "__department",
+                  },
+                },
+                {
+                  $lookup: {
+                    from: "positions",
+                    localField: "positionId",
+                    foreignField: "_id",
+                    pipeline: [{ $project: { _id: 1, code: 1, name: 1 } }],
+                    as: "__position",
+                  },
+                },
+                {
+                  $set: {
+                    departmentId: {
+                      $ifNull: [
+                        { $arrayElemAt: ["$__department", 0] },
+                        "$departmentId",
+                      ],
+                    },
+                    positionId: {
+                      $ifNull: [
+                        { $arrayElemAt: ["$__position", 0] },
+                        "$positionId",
+                      ],
+                    },
+                  },
+                },
+                {
+                  $unset: [
+                    "__employeeCodeMatch",
+                    "__numericEmployeeCode",
+                    "__department",
+                    "__position",
+                  ],
+                },
+              ])
+              .exec()
+          : entry.model
             .find(filter)
             .populate(entry.populates)
             .sort({ [entry.nameField]: 1 })
@@ -568,6 +651,80 @@ export class CatalogService implements OnModuleInit {
           async (code) => Boolean(await entry.model.exists({ code })),
         );
       }
+    }
+
+    if (type === "keepers") {
+      const highestEmployeeCode = await this.keepers
+        .aggregate([
+          {
+            $match: {
+              $or: [
+                { employeeCode: /^NV[0-9]+$/i },
+                { code: /^NV[0-9]+$/i },
+              ],
+            },
+          },
+          {
+            $addFields: {
+              __employeeCodeMatch: {
+                $regexFind: {
+                  input: { $toUpper: { $ifNull: ["$employeeCode", ""] } },
+                  regex: "^NV([0-9]+)$",
+                },
+              },
+              __legacyCodeMatch: {
+                $regexFind: {
+                  input: { $toUpper: { $ifNull: ["$code", ""] } },
+                  regex: "^NV([0-9]+)$",
+                },
+              },
+            },
+          },
+          {
+            $project: {
+              sequence: {
+                $max: [
+                  {
+                    $convert: {
+                      input: {
+                        $arrayElemAt: ["$__employeeCodeMatch.captures", 0],
+                      },
+                      to: "long",
+                      onError: 0,
+                      onNull: 0,
+                    },
+                  },
+                  {
+                    $convert: {
+                      input: { $arrayElemAt: ["$__legacyCodeMatch.captures", 0] },
+                      to: "long",
+                      onError: 0,
+                      onNull: 0,
+                    },
+                  },
+                ],
+              },
+            },
+          },
+          { $group: { _id: null, sequence: { $max: "$sequence" } } },
+        ])
+        .exec();
+      doc.employeeCode = await this.displayCodes.nextCode(
+        "KEEPER",
+        "",
+        async (code) =>
+          Boolean(
+            await this.keepers.exists({
+              $or: [
+                { employeeCode: new RegExp(`^${code}$`, "i") },
+                { code: new RegExp(`^${code}$`, "i") },
+              ],
+            }),
+          ),
+        "NV",
+        Number(highestEmployeeCode[0]?.sequence ?? 0),
+        3,
+      );
     }
 
     switch (type) {

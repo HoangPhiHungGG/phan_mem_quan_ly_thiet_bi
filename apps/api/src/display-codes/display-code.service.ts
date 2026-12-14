@@ -15,8 +15,12 @@ export function displayCodePrefix(name: string): string {
   return normalized.match(/(?:^|[^A-Z0-9])([A-Z])/)?.[1] ?? "X";
 }
 
-export function formatDisplayCode(prefix: string, sequence: number): string {
-  return `${prefix}${String(sequence).padStart(4, "0")}`;
+export function formatDisplayCode(
+  prefix: string,
+  sequence: number,
+  width = 4,
+): string {
+  return `${prefix}${String(sequence).padStart(width, "0")}`;
 }
 
 @Injectable()
@@ -32,6 +36,7 @@ export class DisplayCodeService {
     isTaken: (code: string) => Promise<boolean>,
     fixedPrefix?: string,
     minimumSequence = 0,
+    width = 4,
   ): Promise<string> {
     const prefix = fixedPrefix ?? displayCodePrefix(name);
     const key = `${entity.trim().toUpperCase()}:${prefix}`;
@@ -59,7 +64,7 @@ export class DisplayCodeService {
         { new: true },
       );
       if (!counter) throw new Error(`DISPLAY_CODE_COUNTER_MISSING:${key}`);
-      const code = formatDisplayCode(prefix, counter.seq);
+      const code = formatDisplayCode(prefix, counter.seq, width);
       if (!(await isTaken(code))) return code;
     }
     throw new Error(`DISPLAY_CODE_SEQUENCE_EXHAUSTED:${key}`);
