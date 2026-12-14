@@ -10,6 +10,8 @@
 [![MongoDB](https://img.shields.io/badge/MongoDB-7-47A248?logo=mongodb&logoColor=white)](https://www.mongodb.com/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 
+**By: [HoangPhiHungGG](https://github.com/HoangPhiHungGG)**
+
 Một nền tảng thống nhất để quản lý tài sản IT từ lúc tiếp nhận vào kho, cấp phát và sử dụng đến kiểm kê, sửa chữa, thu hồi và thanh lý.
 
 </div>
