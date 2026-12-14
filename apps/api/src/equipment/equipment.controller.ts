@@ -14,11 +14,8 @@ import { SESSION_COOKIE } from "../auth/auth.constants";
 import type { CurrentActor } from "../auth/auth.types";
 import {
   CreateDeviceDto,
-  CreatePartDto,
   UpdateDeviceAttachmentsDto,
   UpdateDeviceDto,
-  UpdatePartDto,
-  UpdatePartStatusDto,
 } from "./equipment.dto";
 import { EquipmentService } from "./equipment.service";
 import {
@@ -58,7 +55,6 @@ export class EquipmentController {
 
   @Post("parts/import/preview")
   @RequirePermissions("components.import")
-  @ApiOperation({ summary: "Kiểm tra trước dữ liệu import linh kiện" })
   previewParts(
     @Body() input: PreviewEquipmentImportDto,
     @CurrentUser() actor: CurrentActor,
@@ -68,7 +64,6 @@ export class EquipmentController {
 
   @Post("parts/import/commit")
   @RequirePermissions("components.import")
-  @ApiOperation({ summary: "Xác nhận import linh kiện đã preview" })
   commitParts(
     @Body() input: CommitEquipmentImportDto,
     @CurrentUser() actor: CurrentActor,
@@ -84,6 +79,7 @@ export class EquipmentController {
     query: {
       q?: string;
       deviceTypeId?: string;
+      deviceGroup?: string;
       modelId?: string;
       available?: string;
       usageStatus?: string;
@@ -92,6 +88,9 @@ export class EquipmentController {
       keeperId?: string;
       warehouseId?: string;
       locationId?: string;
+      warrantyStatus?: string;
+      sortBy?: string;
+      sortDir?: string;
       page?: string;
       limit?: string;
     },
@@ -125,7 +124,7 @@ export class EquipmentController {
   @ApiOperation({
     summary: "Cập nhật hồ sơ thiết bị",
     description:
-      "Không cho sửa người giữ, bộ phận, kho/vị trí, trạng thái sử dụng trực tiếp.",
+      "Cho phép sửa toàn bộ hồ sơ thiết bị bao gồm mã, nhóm, loại, model, nhà cung cấp, hãng, ngày mua, giá, bảo hành, tình trạng kỹ thuật, thông số kỹ thuật, ghi chú, kho quản lý, phòng ban, người sử dụng, vị trí và trạng thái sử dụng.",
   })
   updateDevice(
     @Param("id") id: string,
@@ -153,84 +152,4 @@ export class EquipmentController {
     return this.equipment.updateDeviceAttachments(id, input, actor);
   }
 
-  @Get("parts")
-  @RequirePermissions("parts.read")
-  @ApiOperation({ summary: "Danh sách linh kiện (tìm kiếm, lọc, phân trang)" })
-  listParts(
-    @Query()
-    query: {
-      q?: string;
-      trackingMode?: string;
-      componentTypeId?: string;
-      modelId?: string;
-      isActive?: string;
-      page?: string;
-      limit?: string;
-    },
-  ) {
-    return this.equipment.listParts(query);
-  }
-
-  @Get("parts/:id")
-  @RequirePermissions("parts.read")
-  @ApiOperation({ summary: "Chi tiết linh kiện" })
-  getPart(@Param("id") id: string) {
-    return this.equipment.getPart(id);
-  }
-
-  @Post("parts")
-  @RequirePermissions("parts.manage")
-  @ApiOperation({
-    summary: "Tạo hồ sơ linh kiện",
-    description:
-      "Tồn kho khởi đầu bằng 0; tăng tồn ban đầu qua nghiệp vụ nhập số dư đầu kỳ.",
-  })
-  createPart(@Body() input: CreatePartDto, @CurrentUser() actor: CurrentActor) {
-    return this.equipment.createPart(input, actor);
-  }
-
-  @Patch("parts/:id")
-  @RequirePermissions("parts.manage")
-  @ApiOperation({
-    summary: "Cập nhật linh kiện",
-    description: "Không cho sửa mã, kiểu quản lý và tồn kho trực tiếp.",
-  })
-  updatePart(
-    @Param("id") id: string,
-    @Body() input: UpdatePartDto,
-    @CurrentUser() actor: CurrentActor,
-  ) {
-    return this.equipment.updatePart(id, input, actor);
-  }
-
-  @Patch("parts/:id/status")
-  @RequirePermissions("parts.manage")
-  @ApiOperation({ summary: "Ngừng sử dụng / kích hoạt lại linh kiện" })
-  updatePartStatus(
-    @Param("id") id: string,
-    @Body() input: UpdatePartStatusDto,
-    @CurrentUser() actor: CurrentActor,
-  ) {
-    return this.equipment.updatePartStatus(id, input.isActive, actor);
-  }
-
-  @Delete("parts/:id")
-  @RequirePermissions("parts.manage")
-  @ApiOperation({ summary: "Xóa linh kiện chưa có tồn kho hoặc lịch sử" })
-  removePart(@Param("id") id: string, @CurrentUser() actor: CurrentActor) {
-    return this.equipment.removePart(id, actor);
-  }
-
-  @Get("parts/:id/serials")
-  @RequirePermissions("parts.read")
-  @ApiOperation({
-    summary: "Danh sách từng chiếc linh kiện có serial",
-    description: "Serial chỉ được tạo qua nghiệp vụ nhập kho ở bước sau.",
-  })
-  listPartSerials(
-    @Param("id") id: string,
-    @Query() query: { status?: string; page?: string; limit?: string },
-  ) {
-    return this.equipment.listPartSerials(id, query);
-  }
 }

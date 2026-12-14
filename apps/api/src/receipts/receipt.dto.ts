@@ -45,7 +45,8 @@ class PartLineDto {
   serials?: string[];
 }
 export class ReceiptLineDto {
-  @IsEnum(RECEIPT_LINE_TYPES) type!: (typeof RECEIPT_LINE_TYPES)[number];
+  // Keep the legacy union for existing documents; new receipts are device-only.
+  @IsEnum(["DEVICE"]) type!: (typeof RECEIPT_LINE_TYPES)[number];
   @IsInt() @Min(1) @Max(99_999_999) quantity!: number;
   @ValidateIf(
     (value: unknown) => (value as { type?: unknown }).type === "DEVICE",
@@ -53,9 +54,6 @@ export class ReceiptLineDto {
   @ValidateNested()
   @Type(() => DeviceLineDto)
   device?: DeviceLineDto;
-  @ValidateIf((value: unknown) => (value as { type?: unknown }).type === "PART")
-  @ValidateNested()
-  @Type(() => PartLineDto)
   part?: PartLineDto;
   @IsOptional() @IsString() @Length(1, 500) note?: string;
 }

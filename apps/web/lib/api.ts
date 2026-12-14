@@ -1,5 +1,14 @@
-export const API_URL =
-  process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
+export function getApiUrl(): string {
+  const configuredUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (configuredUrl) return configuredUrl.replace(/\/$/, "");
+
+  // In LAN deployments the browser must contact the API on the server that
+  // served this page, not localhost on each workstation.
+  if (typeof window !== "undefined") {
+    return `${window.location.protocol}//${window.location.hostname}:3001`;
+  }
+  return "http://localhost:3001";
+}
 
 function readCookie(name: string): string | undefined {
   if (typeof document === "undefined") return undefined;
@@ -46,7 +55,7 @@ export async function apiFetch<T>(
     const csrf = readCookie("pmqltb_csrf");
     if (csrf) headers.set("X-CSRF-Token", csrf);
   }
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await fetch(`${getApiUrl()}${path}`, {
     ...init,
     method,
     headers,
@@ -185,6 +194,10 @@ export async function apiFetch<T>(
         "Mã tài sản hoặc serial đã tồn tại trong hệ thống.",
       DEVICE_NOT_AVAILABLE_FOR_RECEIPT:
         "Thiết bị không còn khả dụng để nhập kho.",
+      DEVICE_CANNOT_BE_DELETED:
+        "Không thể xóa thiết bị đang cấp phát, mượn, sửa chữa, bảo trì hoặc điều chuyển. Hãy hoàn tất nghiệp vụ trước.",
+      DEVICE_CREATE_CONFLICT:
+        "Yêu cầu tạo thiết bị gặp xung đột dữ liệu. Tải lại danh sách và thử lại; nếu vẫn lỗi, liên hệ quản trị viên.",
       SERIAL_DUPLICATE_IN_RECEIPT: "Serial bị trùng trong cùng phiếu nhập.",
       PART_SERIAL_DUPLICATE_IN_RECEIPT:
         "Serial linh kiện bị trùng trong cùng phiếu nhập.",

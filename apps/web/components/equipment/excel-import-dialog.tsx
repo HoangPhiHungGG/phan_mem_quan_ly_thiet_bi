@@ -16,7 +16,7 @@ import { Select } from "@/components/ui/input";
 import { apiFetch } from "@/lib/api";
 import { exportExcel } from "@/lib/excel";
 
-type ImportKind = "DEVICE" | "PART";
+type ImportKind = "DEVICE";
 type PreviewRow = {
   rowNumber: number;
   status: "VALID" | "WARNING" | "ERROR";

@@ -1,35 +1,88 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useState } from "react";
-import { FileSpreadsheet, Loader2, Plus } from "lucide-react";
-import { Download } from "lucide-react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { useSearchParams } from "next/navigation";
+import {
+  Download,
+  ArrowLeftRight,
+  Edit3,
+  Eye,
+  FileSpreadsheet,
+  History,
+  MoreHorizontal,
+  Plus,
+  RotateCcw,
+  Search,
+  Send,
+  Trash2,
+} from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
-import { CatalogCombobox } from "@/components/catalog/catalog-combobox";
-import { Button } from "@/components/ui/button";
-import { Input, Select, Textarea } from "@/components/ui/input";
-import { Pagination } from "@/components/ui/pagination";
-import { apiFetch, apiFetchAllPages } from "@/lib/api";
-import { exportExcel } from "@/lib/excel";
 import { ExcelImportDialog } from "@/components/equipment/excel-import-dialog";
 import {
+  DeviceForm,
+  type DeviceFormValues,
+} from "@/components/equipment/device-form";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { ConfirmDialog, Dialog } from "@/components/ui/dialog";
+import { DropdownItem, DropdownMenu } from "@/components/ui/dropdown";
+import { EmptyState, ErrorState } from "@/components/ui/empty-state";
+import { Select } from "@/components/ui/input";
+import { PageHeader } from "@/components/ui/page-header";
+import { Pagination } from "@/components/ui/pagination";
+import { TableSkeleton } from "@/components/ui/skeleton";
+import {
+  SortableTableHead,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useToast } from "@/components/ui/toast";
+import { apiFetch, apiFetchAllPages } from "@/lib/api";
+import {
+  DEVICE_GROUPS,
+  DEVICE_GROUP_LABELS,
   DEVICE_TYPE_LABELS,
+  FILTERABLE_USAGE_STATUSES,
   USAGE_STATUS_LABELS,
+  formatDate,
+  getUsageStatusVariant,
   loadCatalogOptions,
   type CatalogOption,
 } from "@/lib/catalogs";
+import { exportExcel } from "@/lib/excel";
+import { useDebounce } from "@/lib/hooks";
 
 type DeviceRow = {
   _id: string;
+  name?: string;
   assetCode: string;
   serial?: string;
+  deviceGroup?: string;
+  manufacturer?: string;
   deviceTypeId?: { _id: string; name: string } | null;
   modelId?: { _id: string; name: string } | null;
   departmentId?: { _id: string; name: string } | null;
   warehouseId?: { _id: string; name: string } | null;
   keeperId?: { _id: string; displayName: string } | null;
-  techCondition: keyof typeof DEVICE_TYPE_LABELS;
-  usageStatus: keyof typeof USAGE_STATUS_LABELS;
+  purchasedAt?: string;
+  warrantyUntil?: string;
+  techCondition: string;
+  usageStatus: string;
+  isActive?: boolean;
 };
 
 type ListResult = {
@@ -39,25 +92,100 @@ type ListResult = {
 
 const EMPTY: Record<string, CatalogOption[]> = {};
 
-export default function DeviceListPage() {
+function getWarrantyBadge(warrantyUntil?: string) {
+  if (!warrantyUntil) {
+    return <span className="text-xs text-[#94A3B8]">—</span>;
+  }
+  const target = new Date(warrantyUntil);
+  if (Number.isNaN(target.getTime())) {
+    return <span className="text-xs text-[#94A3B8]">—</span>;
+  }
+  const diffDays = Math.ceil(
+    (target.getTime() - Date.now()) / (1000 * 60 * 60 * 24),
+  );
+  const label = formatDate(warrantyUntil);
+  if (diffDays < 0) {
+    return (
+      <div className="space-y-0.5">
+        <span className="block text-xs text-[#64748B]">{label}</span>
+        <Badge variant="neutral">Hết bảo hành</Badge>
+      </div>
+    );
+  }
+  if (diffDays <= 30) {
+    return (
+      <div className="space-y-0.5">
+        <span className="block text-xs font-medium text-amber-700">
+          {label}
+        </span>
+        <Badge variant="warning">Còn {diffDays} ngày</Badge>
+      </div>
+    );
+  }
+  return <span className="text-xs text-[#475569]">{label}</span>;
+}
+
+function DeviceListContent() {
   const { hasPermission } = useAuth();
+  const toast = useToast();
+  const searchParams = useSearchParams();
+
   const [rows, setRows] = useState<DeviceRow[]>([]);
   const [meta, setMeta] = useState<ListResult["meta"] | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
-  const [q, setQ] = useState("");
-  const [usageStatus, setUsageStatus] = useState("");
-  const [deviceTypeId, setDeviceTypeId] = useState("");
-  const [departmentId, setDepartmentId] = useState("");
-  const [warehouseId, setWarehouseId] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
+
+  const [q, setQ] = useState(() => searchParams.get("q") ?? "");
+  const debouncedQ = useDebounce(q, 300);
+  const [deviceGroup, setDeviceGroup] = useState(
+    () => searchParams.get("deviceGroup") ?? "",
+  );
+  const [usageStatus, setUsageStatus] = useState(
+    () => searchParams.get("usageStatus") ?? "",
+  );
+  const [techCondition, setTechCondition] = useState(
+    () => searchParams.get("techCondition") ?? "",
+  );
+  const [departmentId, setDepartmentId] = useState(
+    () => searchParams.get("departmentId") ?? "",
+  );
+  const [keeperId, setKeeperId] = useState(
+    () => searchParams.get("keeperId") ?? "",
+  );
+  const [warrantyStatus, setWarrantyStatus] = useState(
+    () => searchParams.get("warrantyStatus") ?? "",
+  );
+
+  const [sortBy, setSortBy] = useState("createdAt");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
+
   const [showCreate, setShowCreate] = useState(false);
   const [showImport, setShowImport] = useState(false);
-  const [formError, setFormError] = useState("");
+  const [savingCreate, setSavingCreate] = useState(false);
+  const [createError, setCreateError] = useState("");
+  const [deletingTarget, setDeletingTarget] = useState<DeviceRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const createRequestInFlight = useRef(false);
+
   const [opts, setOpts] = useState<Record<string, CatalogOption[]>>(EMPTY);
-  const [createValues, setCreateValues] = useState<Record<string, string>>({});
+
   const canManage = hasPermission("devices.manage");
+  const canOperate = hasPermission("operations.manage");
+  const canViewOperationHistory = hasPermission("operations.read");
+  const canViewRepairHistory = hasPermission("repair.view");
   const canImport = hasPermission("devices.import");
   const canManageCatalog = hasPermission("catalog.manage");
+
+  useEffect(() => {
+    const paramQ = searchParams.get("q");
+    if (paramQ !== null && paramQ !== q) {
+      setQ(paramQ);
+      setPage(1);
+    }
+  }, [searchParams]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function addOption(key: string, option: CatalogOption) {
     setOpts((current) => ({
@@ -67,36 +195,62 @@ export default function DeviceListPage() {
       ),
     }));
   }
+
+  const buildFilterParams = useCallback(() => {
+    const params = new URLSearchParams();
+    if (debouncedQ.trim()) params.set("q", debouncedQ.trim());
+    if (deviceGroup) params.set("deviceGroup", deviceGroup);
+    if (usageStatus) params.set("usageStatus", usageStatus);
+    if (techCondition) params.set("techCondition", techCondition);
+    if (departmentId) params.set("departmentId", departmentId);
+    if (keeperId) params.set("keeperId", keeperId);
+    if (warrantyStatus) params.set("warrantyStatus", warrantyStatus);
+    if (sortBy) params.set("sortBy", sortBy);
+    if (sortDir) params.set("sortDir", sortDir);
+    return params;
+  }, [
+    debouncedQ,
+    deviceGroup,
+    usageStatus,
+    techCondition,
+    departmentId,
+    keeperId,
+    warrantyStatus,
+    sortBy,
+    sortDir,
+  ]);
+
   const load = useCallback(() => {
     if (!hasPermission("devices.read")) {
+      setErrorMessage("Bạn chưa được cấp quyền xem danh sách thiết bị.");
       setState("error");
       return;
     }
     setState("loading");
-    const params = new URLSearchParams({ page: String(page), limit: "20" });
-    if (q.trim()) params.set("q", q.trim());
-    if (usageStatus) params.set("usageStatus", usageStatus);
-    if (deviceTypeId) params.set("deviceTypeId", deviceTypeId);
-    if (departmentId) params.set("departmentId", departmentId);
-    if (warehouseId) params.set("warehouseId", warehouseId);
-    apiFetch<ListResult>(`/api/devices?${params}`)
+    const params = buildFilterParams();
+    params.set("page", String(page));
+    params.set("limit", String(limit));
+
+    apiFetch<ListResult>(`/api/devices?${params.toString()}`)
       .then((result) => {
         setRows(result.data);
         setMeta(result.meta);
         setState("ready");
       })
-      .catch(() => setState("error"));
-  }, [
-    hasPermission,
-    page,
-    q,
-    usageStatus,
-    deviceTypeId,
-    departmentId,
-    warehouseId,
-  ]);
+      .catch((reason) => {
+        setErrorMessage(
+          reason instanceof Error
+            ? reason.message
+            : "Không thể tải danh sách thiết bị.",
+        );
+        setState("error");
+      });
+  }, [hasPermission, buildFilterParams, page, limit]);
 
-  useEffect(() => load(), [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
   useEffect(() => {
     Promise.all([
       loadCatalogOptions("device-types"),
@@ -104,7 +258,6 @@ export default function DeviceListPage() {
       loadCatalogOptions("suppliers"),
       loadCatalogOptions("departments"),
       loadCatalogOptions("warehouses"),
-      loadCatalogOptions("locations"),
       loadCatalogOptions("keepers"),
     ])
       .then(
@@ -114,7 +267,6 @@ export default function DeviceListPage() {
           suppliers,
           departments,
           warehouses,
-          locations,
           keepers,
         ]) =>
           setOpts({
@@ -123,43 +275,94 @@ export default function DeviceListPage() {
             suppliers,
             departments,
             warehouses,
-            locations,
             keepers,
           }),
       )
       .catch(() => undefined);
   }, []);
 
-  async function createDevice(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setFormError("");
-    const form = new FormData(event.currentTarget);
-    const value = (name: string) => {
-      const raw = form.get(name);
-      return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
-    };
+  const hasActiveFilters = useMemo(
+    () =>
+      Boolean(
+        q.trim() ||
+          deviceGroup ||
+          usageStatus ||
+          techCondition ||
+          departmentId ||
+          keeperId ||
+          warrantyStatus,
+      ),
+    [
+      q,
+      deviceGroup,
+      usageStatus,
+      techCondition,
+      departmentId,
+      keeperId,
+      warrantyStatus,
+    ],
+  );
+
+  function resetFilters() {
+    setQ("");
+    setDeviceGroup("");
+    setUsageStatus("");
+    setTechCondition("");
+    setDepartmentId("");
+    setKeeperId("");
+    setWarrantyStatus("");
+    setPage(1);
+  }
+
+  function handleSort(column: string) {
+    if (sortBy === column) {
+      setSortDir((dir) => (dir === "asc" ? "desc" : "asc"));
+    } else {
+      setSortBy(column);
+      setSortDir("asc");
+    }
+    setPage(1);
+  }
+
+  async function handleCreateDevice(values: DeviceFormValues) {
+    if (createRequestInFlight.current) return;
+    createRequestInFlight.current = true;
+    setCreateError("");
+    setSavingCreate(true);
     try {
+      const cleanedSpecs = Object.fromEntries(
+        Object.entries(values.specifications)
+          .map(([k, v]) => [k, v.trim()])
+          .filter(([, v]) => Boolean(v)),
+      );
       await apiFetch("/api/devices", {
         method: "POST",
         body: JSON.stringify({
-          assetCode: value("assetCode"),
-          serial: value("serial"),
-          deviceTypeId: value("deviceTypeId"),
-          modelId: value("modelId"),
-          supplierId: value("supplierId"),
-          purchasedAt: value("purchasedAt"),
-          purchasePrice: value("purchasePrice")
-            ? Number(value("purchasePrice"))
+          assetCode: values.assetCode.trim(),
+          name: values.name.trim() || undefined,
+          deviceGroup: values.deviceGroup,
+          deviceTypeId: values.deviceTypeId,
+          manufacturer: values.manufacturer.trim() || undefined,
+          techCondition: values.techCondition,
+          supplierId: values.supplierId || undefined,
+          purchasedAt: values.purchasedAt || undefined,
+          purchasePrice: values.purchasePrice.trim()
+            ? Number(values.purchasePrice)
             : undefined,
-          warrantyUntil: value("warrantyUntil"),
-          techCondition: form.get("techCondition") || "GOOD",
-          warehouseId: value("initialWarehouseId"),
-          initialReceiptNote: value("initialReceiptNote"),
-          notes: value("notes"),
+          warrantyUntil: values.warrantyUntil || undefined,
+          warehouseId: values.warehouseId,
+          initialReceiptNote: values.initialReceiptNote.trim() || undefined,
+          notes: values.notes.trim() || undefined,
+          specifications: Object.keys(cleanedSpecs).length
+            ? cleanedSpecs
+            : undefined,
         }),
       });
+      toast.success(
+        "Đã thêm thiết bị mới",
+        `Mã thiết bị ${values.assetCode.trim().toUpperCase()} đã được nhập kho.`,
+      );
       setShowCreate(false);
-      setCreateValues({});
       setPage(1);
       load();
     } catch (error) {
@@ -167,156 +370,559 @@ export default function DeviceListPage() {
         error instanceof Error
           ? (error as Error & { code?: string }).code
           : undefined;
-      setFormError(
+      if (code === "DEVICE_CODE_EXISTS") {
+        setCreateError(
+          `Mã thiết bị ${values.assetCode.trim().toUpperCase()} đã tồn tại. Hãy nhập mã khác hoặc mở hồ sơ thiết bị hiện có.`,
+        );
+        return;
+      }
+      setCreateError(
         code === "DEVICE_CODE_EXISTS"
-          ? "Mã tài sản đã tồn tại. Hãy dùng một mã khác."
+          ? "Mã thiết bị đã tồn tại trong hệ thống."
           : code === "DEVICE_SERIAL_EXISTS"
-            ? "Serial đã tồn tại. Hãy kiểm tra lại serial."
-            : code === "WAREHOUSE_REFERENCE_INVALID"
-              ? "Kho nhập ban đầu không hợp lệ hoặc đã ngừng sử dụng."
-              : error instanceof Error
-                ? error.message
-                : "Không thể tạo hồ sơ thiết bị.",
+            ? "Serial Number đã tồn tại trong hệ thống."
+            : error instanceof Error
+              ? error.message
+              : "Không thể tạo hồ sơ thiết bị.",
       );
+    } finally {
+      createRequestInFlight.current = false;
+      setSavingCreate(false);
     }
   }
 
-  async function removeDevice(row: DeviceRow) {
-    if (
-      !window.confirm(
-        `Bạn có chắc muốn ngừng sử dụng thiết bị ${row.assetCode}?`,
-      )
-    )
-      return;
-    setFormError("");
+  async function confirmDeleteDevice() {
+    if (!deletingTarget) return;
+    setDeleting(true);
     try {
-      await apiFetch(`/api/devices/${row._id}`, { method: "DELETE" });
+      await apiFetch(`/api/devices/${deletingTarget._id}`, {
+        method: "DELETE",
+      });
+      toast.success(
+        "Đã xóa thiết bị",
+        `Thiết bị ${deletingTarget.assetCode} đã được ngừng sử dụng và ẩn khỏi danh sách.`,
+      );
+      setDeletingTarget(null);
       load();
     } catch (error) {
-      setFormError(
-        error instanceof Error ? error.message : "Không thể xóa thiết bị.",
+      toast.error(
+        "Không thể xóa thiết bị",
+        error instanceof Error ? error.message : "Vui lòng thử lại.",
       );
+    } finally {
+      setDeleting(false);
     }
   }
+
   async function downloadExcel() {
-    const params = new URLSearchParams();
-    if (q.trim()) params.set("q", q.trim());
-    if (usageStatus) params.set("usageStatus", usageStatus);
-    if (deviceTypeId) params.set("deviceTypeId", deviceTypeId);
-    if (departmentId) params.set("departmentId", departmentId);
-    if (warehouseId) params.set("warehouseId", warehouseId);
-    const devices = await apiFetchAllPages<DeviceRow>("/api/devices", params);
-    await exportExcel("Thiet_bi", [
-      {
-        name: "Thiết bị",
-        rows: devices.map((row, index) => ({
-          STT: index + 1,
-          "Mã tài sản": row.assetCode,
-          Serial: row.serial ?? "",
-          "Loại thiết bị": row.deviceTypeId?.name ?? "",
-          Model: row.modelId?.name ?? "",
-          "Tình trạng kỹ thuật":
-            DEVICE_TYPE_LABELS[row.techCondition] ?? row.techCondition,
-          "Trạng thái sử dụng":
-            USAGE_STATUS_LABELS[row.usageStatus] ?? row.usageStatus,
-          Kho: row.warehouseId?.name ?? "",
-          "Bộ phận": row.departmentId?.name ?? "",
-          "Người giữ": row.keeperId?.displayName ?? "",
-        })),
-      },
-    ]);
+    setExporting(true);
+    try {
+      const params = buildFilterParams();
+      const devices = await apiFetchAllPages<DeviceRow>(
+        "/api/devices",
+        params,
+      );
+      await exportExcel("Danh_sach_thiet_bi_IT", [
+        {
+          name: "Thiết bị IT",
+          rows: devices.map((row, index) => ({
+            STT: index + 1,
+            "Mã thiết bị": row.assetCode,
+            "Tên thiết bị": row.name ?? row.modelId?.name ?? "",
+            "Nhóm thiết bị":
+              DEVICE_GROUP_LABELS[row.deviceGroup ?? ""] ??
+              row.deviceGroup ??
+              "",
+            "Hãng / Model": [row.manufacturer, row.modelId?.name]
+              .filter(Boolean)
+              .join(" · "),
+            "Serial Number": row.serial ?? "",
+            "Người sử dụng": row.keeperId?.displayName ?? "",
+            "Phòng ban": row.departmentId?.name ?? "",
+            "Ngày mua": formatDate(row.purchasedAt),
+            "Bảo hành đến": formatDate(row.warrantyUntil),
+            "Tình trạng kỹ thuật":
+              DEVICE_TYPE_LABELS[row.techCondition] ?? row.techCondition,
+            "Trạng thái":
+              USAGE_STATUS_LABELS[row.usageStatus] ?? row.usageStatus,
+          })),
+        },
+      ]);
+      toast.success("Xuất Excel thành công", `Đã xuất ${devices.length} thiết bị.`);
+    } catch (error) {
+      toast.error(
+        "Xuất Excel thất bại",
+        error instanceof Error ? error.message : "Vui lòng thử lại.",
+      );
+    } finally {
+      setExporting(false);
+    }
   }
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold">Thiết bị</h2>
-        <p className="text-sm text-muted-foreground">
-          Hồ sơ thiết bị: mã tài sản, serial, bảo hành, vị trí, người giữ
-        </p>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <Input
-          label="Tìm kiếm"
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-            setPage(1);
-          }}
-          placeholder="Mã tài sản / serial..."
-        />
-        <Select
-          label="Trạng thái sử dụng"
-          value={usageStatus}
-          onChange={(e) => {
-            setUsageStatus(e.target.value);
-            setPage(1);
-          }}
-          placeholder="Tất cả"
-          options={Object.entries(USAGE_STATUS_LABELS).map(
-            ([value, label]) => ({
-              value,
-              label,
-            }),
-          )}
-        />
-        <Select
-          label="Loại thiết bị"
-          value={deviceTypeId}
-          onChange={(e) => {
-            setDeviceTypeId(e.target.value);
-            setPage(1);
-          }}
-          placeholder="Tất cả"
-          options={opts.deviceTypes ?? []}
-        />
-        <Select
-          label="Bộ phận"
-          value={departmentId}
-          onChange={(e) => {
-            setDepartmentId(e.target.value);
-            setPage(1);
-          }}
-          placeholder="Tất cả"
-          options={opts.departments ?? []}
-        />
-        <Select
-          label="Kho"
-          value={warehouseId}
-          onChange={(e) => {
-            setWarehouseId(e.target.value);
-            setPage(1);
-          }}
-          placeholder="Tất cả"
-          options={opts.warehouses ?? []}
-        />
-      </div>
-
-      {(canManage || canImport) && (
-        <div className="flex gap-2">
-          {canManage && (
-            <Button type="button" onClick={() => setShowCreate((v) => !v)}>
-              <Plus /> Thêm thiết bị
-            </Button>
-          )}
-          {canImport && (
+    <div className="space-y-5">
+      <PageHeader
+        title="Quản lý thiết bị"
+        description="Danh mục tài sản IT tập trung: mã thiết bị, thông số kỹ thuật, bảo hành và người sử dụng"
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
               variant="outline"
-              onClick={() => setShowImport(true)}
+              size="sm"
+              loading={exporting}
+              onClick={() => void downloadExcel()}
             >
-              <FileSpreadsheet /> Import Excel
+              <Download className="h-4 w-4" />
+              Xuất Excel
             </Button>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void downloadExcel()}
-          >
-            <Download /> Xuất Excel
-          </Button>
+            {canImport && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowImport(true)}
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                Import Excel
+              </Button>
+            )}
+            {canManage && (
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  setCreateError("");
+                  setShowCreate(true);
+                }}
+              >
+                <Plus className="h-4 w-4" />
+                Thêm thiết bị
+              </Button>
+            )}
+          </div>
+        }
+      />
+
+      {/* Thanh tìm kiếm & bộ lọc */}
+      <Card>
+        <CardContent className="p-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+            <div className="sm:col-span-2 lg:col-span-2">
+              <label className="block text-xs font-medium text-[#64748B]">
+                <span className="mb-1.5 block">
+                  Tìm theo mã thiết bị, tên, Serial
+                </span>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
+                  <input
+                    type="search"
+                    value={q}
+                    onChange={(e) => {
+                      setQ(e.target.value);
+                      setPage(1);
+                    }}
+                    placeholder="Nhập mã TB, tên thiết bị, serial..."
+                    className="h-9 w-full rounded-lg border border-[#E2E8F0] bg-white pl-9 pr-3 text-sm text-[#1E293B] placeholder:text-slate-400 focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20"
+                  />
+                </div>
+              </label>
+            </div>
+
+            <Select
+              label="Nhóm thiết bị"
+              value={deviceGroup}
+              onChange={(e) => {
+                setDeviceGroup(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Tất cả 7 nhóm"
+              options={DEVICE_GROUPS.map((g) => ({
+                value: g,
+                label: DEVICE_GROUP_LABELS[g] ?? g,
+              }))}
+            />
+
+            <Select
+              label="Trạng thái"
+              value={usageStatus}
+              onChange={(e) => {
+                setUsageStatus(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Tất cả trạng thái"
+              options={FILTERABLE_USAGE_STATUSES}
+            />
+
+            <Select
+              label="Phòng ban"
+              value={departmentId}
+              onChange={(e) => {
+                setDepartmentId(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Tất cả phòng ban"
+              options={opts.departments ?? []}
+            />
+
+            <Select
+              label="Người sử dụng"
+              value={keeperId}
+              onChange={(e) => {
+                setKeeperId(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Tất cả nhân viên"
+              options={opts.keepers ?? []}
+            />
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8F0] pt-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Lọc theo tình trạng bảo hành"
+                value={warrantyStatus}
+                onChange={(e) => {
+                  setWarrantyStatus(e.target.value);
+                  setPage(1);
+                }}
+                className="h-8 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#1E293B] focus:border-[#2563EB] focus:outline-none"
+              >
+                <option value="">Bảo hành: Tất cả</option>
+                <option value="expiring">Sắp hết hạn (30 ngày)</option>
+                <option value="expired">Đã hết bảo hành</option>
+              </select>
+
+              <select
+                aria-label="Lọc theo tình trạng kỹ thuật"
+                value={techCondition}
+                onChange={(e) => {
+                  setTechCondition(e.target.value);
+                  setPage(1);
+                }}
+                className="h-8 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-xs text-[#1E293B] focus:border-[#2563EB] focus:outline-none"
+              >
+                <option value="">Kỹ thuật: Tất cả</option>
+                {Object.entries(DEVICE_TYPE_LABELS).map(([val, label]) => (
+                  <option key={val} value={val}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {hasActiveFilters && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={resetFilters}
+                className="text-xs text-[#64748B]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Xóa bộ lọc
+              </Button>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Bảng dữ liệu */}
+      {state === "loading" ? (
+        <TableSkeleton rows={8} cols={8} />
+      ) : state === "error" ? (
+        <ErrorState
+          title="Không thể tải danh sách thiết bị"
+          description={errorMessage}
+          onRetry={load}
+        />
+      ) : rows.length === 0 ? (
+        <EmptyState
+          title="Không tìm thấy thiết bị phù hợp"
+          description={
+            hasActiveFilters
+              ? "Thử thay đổi từ khóa tìm kiếm hoặc xóa bộ lọc đang áp dụng."
+              : "Chưa có thiết bị nào được ghi nhận trong hệ thống."
+          }
+          action={
+            hasActiveFilters
+              ? { label: "Xóa bộ lọc", onClick: resetFilters }
+              : canManage
+                ? { label: "Thêm thiết bị đầu tiên", onClick: () => setShowCreate(true) }
+                : undefined
+          }
+        />
+      ) : (
+        <div className="space-y-3">
+          <TableContainer>
+            <Table className="min-w-[1180px]">
+              <TableHeader>
+                <tr>
+                  <TableHead className="w-12 text-center">STT</TableHead>
+                  <SortableTableHead
+                    label="Mã thiết bị"
+                    active={sortBy === "assetCode"}
+                    direction={sortDir}
+                    onSort={() => handleSort("assetCode")}
+                  />
+                  <SortableTableHead
+                    label="Tên thiết bị"
+                    active={sortBy === "name"}
+                    direction={sortDir}
+                    onSort={() => handleSort("name")}
+                  />
+                  <SortableTableHead
+                    label="Nhóm thiết bị"
+                    active={sortBy === "deviceGroup"}
+                    direction={sortDir}
+                    onSort={() => handleSort("deviceGroup")}
+                  />
+                  <TableHead>Hãng / Model</TableHead>
+                  <TableHead>Người sử dụng</TableHead>
+                  <TableHead>Phòng ban</TableHead>
+                  <SortableTableHead
+                    label="Ngày mua"
+                    active={sortBy === "purchasedAt"}
+                    direction={sortDir}
+                    onSort={() => handleSort("purchasedAt")}
+                  />
+                  <SortableTableHead
+                    label="Bảo hành"
+                    active={sortBy === "warrantyUntil"}
+                    direction={sortDir}
+                    onSort={() => handleSort("warrantyUntil")}
+                  />
+                  <SortableTableHead
+                    label="Trạng thái"
+                    active={sortBy === "usageStatus"}
+                    direction={sortDir}
+                    onSort={() => handleSort("usageStatus")}
+                  />
+                  <TableHead className="w-16 text-right">Thao tác</TableHead>
+                </tr>
+              </TableHeader>
+              <TableBody>
+                {rows.map((row, idx) => {
+                  const stt = ((meta?.page ?? 1) - 1) * limit + idx + 1;
+                  const active = row.isActive !== false;
+                  const inUse = ["DANG_SU_DUNG", "IN_USE", "LENT"].includes(
+                    row.usageStatus,
+                  );
+                  const inRepair = ["DANG_SUA_CHUA", "REPAIRING"].includes(
+                    row.usageStatus,
+                  );
+                  const unused = row.usageStatus === "CHUA_SU_DUNG" || row.usageStatus === "IN_STOCK";
+                  const terminal = ["THANH_LY", "DISPOSED"].includes(
+                    row.usageStatus,
+                  );
+                  const canDelete =
+                    canManage && active && !inUse && !inRepair && !terminal;
+                  const canMoveOrAssign =
+                    canOperate &&
+                    unused &&
+                    active &&
+                    Boolean(row.warehouseId?._id) &&
+                    row.techCondition !== "BROKEN";
+                  const brandModel = [row.manufacturer, row.modelId?.name]
+                    .filter(Boolean)
+                    .join(" · ");
+                  return (
+                    <TableRow key={row._id}>
+                      <TableCell className="text-center text-xs text-[#64748B]">
+                        {stt}
+                      </TableCell>
+                      <TableCell>
+                        <Link
+                          href={`/thiet-bi/${row._id}`}
+                          className="font-semibold text-[#2563EB] hover:underline"
+                        >
+                          {row.assetCode}
+                        </Link>
+                      </TableCell>
+                      <TableCell className="max-w-[200px]">
+                        <p className="truncate font-medium text-[#1E293B]">
+                          {row.name || row.modelId?.name || row.deviceTypeId?.name || "—"}
+                        </p>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline">
+                          {DEVICE_GROUP_LABELS[row.deviceGroup ?? ""] ??
+                            row.deviceTypeId?.name ??
+                            "—"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="max-w-[170px]">
+                        <span className="block truncate text-xs text-[#475569]">
+                          {brandModel || "—"}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        {row.keeperId?.displayName ? (
+                          <span className="font-medium text-[#1E293B]">
+                            {row.keeperId.displayName}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-[#94A3B8]">
+                            Chưa bàn giao
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs text-[#475569]">
+                        {row.departmentId?.name ?? "—"}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-xs text-[#475569]">
+                        {formatDate(row.purchasedAt)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {getWarrantyBadge(row.warrantyUntil)}
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          dot
+                          variant={getUsageStatusVariant(row.usageStatus)}
+                        >
+                          {USAGE_STATUS_LABELS[row.usageStatus] ??
+                            row.usageStatus}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <DropdownMenu
+                          trigger={({ toggle, open, ref }) => (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={toggle}
+                              ref={ref}
+                              aria-expanded={open}
+                              aria-haspopup="menu"
+                              aria-label={`Thao tác với ${row.assetCode}`}
+                            >
+                              <MoreHorizontal className="h-4 w-4" />
+                            </Button>
+                          )}
+                        >
+                          {(close) => (
+                            <>
+                              <Link
+                                href={`/thiet-bi/${row._id}`}
+                                onClick={close}
+                                className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-[#1E293B] hover:bg-slate-100"
+                              >
+                                <Eye className="h-4 w-4 text-[#64748B]" />
+                                Xem chi tiết
+                              </Link>
+                              {canManage && active && !inRepair && !terminal && (
+                                <Link
+                                  href={`/thiet-bi/${row._id}#edit-profile`}
+                                  onClick={close}
+                                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-[#1E293B] hover:bg-slate-100"
+                                >
+                                  <Edit3 className="h-4 w-4 text-[#64748B]" />
+                                  Chỉnh sửa
+                                </Link>
+                              )}
+                              {canMoveOrAssign && (
+                                <>
+                                  <Link
+                                    href={`/cap-phat?deviceId=${row._id}&warehouseId=${row.warehouseId?._id ?? ""}`}
+                                    onClick={close}
+                                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-[#1E293B] hover:bg-slate-100"
+                                  >
+                                    <Send className="h-4 w-4 text-[#64748B]" />
+                                    Cấp phát
+                                  </Link>
+                                  <Link
+                                    href={`/dieu-chuyen?deviceId=${row._id}&warehouseId=${row.warehouseId?._id ?? ""}`}
+                                    onClick={close}
+                                    className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-[#1E293B] hover:bg-slate-100"
+                                  >
+                                    <ArrowLeftRight className="h-4 w-4 text-[#64748B]" />
+                                    Chuyển kho
+                                  </Link>
+                                </>
+                              )}
+                              {canOperate && inUse && active && (
+                                <Link
+                                  href={`/thu-hoi?deviceId=${row._id}`}
+                                  onClick={close}
+                                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-[#1E293B] hover:bg-slate-100"
+                                >
+                                  <RotateCcw className="h-4 w-4 text-[#64748B]" />
+                                  Thu hồi
+                                </Link>
+                              )}
+                              {(canViewOperationHistory || canViewRepairHistory) && (
+                                <Link
+                                  href={`/thiet-bi/${row._id}${inRepair && canViewRepairHistory ? "#repairs" : canViewOperationHistory ? "#history" : "#repairs"}`}
+                                  onClick={close}
+                                  className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-[#1E293B] hover:bg-slate-100"
+                                >
+                                  <History className="h-4 w-4 text-[#64748B]" />
+                                  {inRepair && canViewRepairHistory
+                                    ? "Theo dõi sửa chữa"
+                                    : "Lịch sử"}
+                                </Link>
+                              )}
+                              {canDelete && (
+                                <DropdownItem
+                                  destructive
+                                  icon={<Trash2 className="h-4 w-4" />}
+                                  onClick={() => {
+                                    close();
+                                    setDeletingTarget(row);
+                                  }}
+                                >
+                                  Xóa
+                                </DropdownItem>
+                              )}
+                            </>
+                          )}
+                        </DropdownMenu>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </TableContainer>
+
+          <Pagination
+            page={meta?.page ?? 1}
+            totalPages={meta?.totalPages ?? 1}
+            total={meta?.total}
+            limit={limit}
+            onLimitChange={(nextLimit) => {
+              setLimit(nextLimit);
+              setPage(1);
+            }}
+            onChange={setPage}
+          />
         </div>
       )}
+
+      {/* Modal Thêm thiết bị */}
+      <Dialog
+        open={showCreate}
+        onOpenChange={setShowCreate}
+        title="Thêm thiết bị IT mới"
+        description="Điền đầy đủ thông tin thiết bị theo từng nhóm mục bên dưới"
+        className="max-w-4xl"
+      >
+        <DeviceForm
+          mode="create"
+          initialValues={{}}
+          opts={opts}
+          canManageCatalog={canManageCatalog}
+          onOptionCreated={addOption}
+          onSubmit={handleCreateDevice}
+          onCancel={() => setShowCreate(false)}
+          saving={savingCreate}
+          serverError={createError}
+        />
+      </Dialog>
+
+      {/* Modal Import Excel */}
       <ExcelImportDialog
         kind="DEVICE"
         open={showImport}
@@ -326,239 +932,28 @@ export default function DeviceListPage() {
           load();
         }}
       />
-      {formError && (
-        <p
-          role="alert"
-          className="rounded-md bg-red-50 p-3 text-sm text-red-700"
-        >
-          {formError}
-        </p>
-      )}
 
-      {showCreate && canManage && (
-        <form
-          onSubmit={createDevice}
-          className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-3"
-        >
-          <Input
-            name="assetCode"
-            label="Mã tài sản *"
-            required
-            maxLength={80}
-          />
-          <Input name="serial" label="Serial" maxLength={120} />
-          <CatalogCombobox
-            name="deviceTypeId"
-            label="Loại thiết bị *"
-            type="device-types"
-            options={opts.deviceTypes ?? []}
-            value={createValues.deviceTypeId ?? ""}
-            onValueChange={(value) =>
-              setCreateValues((current) => ({
-                ...current,
-                deviceTypeId: value,
-                modelId: "",
-              }))
-            }
-            onCreated={(option) => addOption("deviceTypes", option)}
-            canCreate={canManageCatalog}
-            required
-            placeholder="Tìm hoặc chọn loại thiết bị..."
-          />
-          <CatalogCombobox
-            name="modelId"
-            label="Model thiết bị"
-            type="device-models"
-            options={(opts.models ?? []).filter(
-              (option) =>
-                !createValues.deviceTypeId ||
-                option.deviceTypeId === createValues.deviceTypeId,
-            )}
-            value={createValues.modelId ?? ""}
-            onValueChange={(value) =>
-              setCreateValues((current) => ({ ...current, modelId: value }))
-            }
-            onCreated={(option) => addOption("models", option)}
-            canCreate={canManageCatalog}
-            context={{ deviceTypeId: createValues.deviceTypeId }}
-            placeholder="Chọn loại thiết bị trước hoặc tìm model..."
-          />
-          <CatalogCombobox
-            name="supplierId"
-            label="Nhà cung cấp"
-            type="suppliers"
-            options={opts.suppliers ?? []}
-            value={createValues.supplierId ?? ""}
-            onValueChange={(value) =>
-              setCreateValues((current) => ({ ...current, supplierId: value }))
-            }
-            onCreated={(option) => addOption("suppliers", option)}
-            canCreate={canManageCatalog}
-          />
-          <Input name="purchasedAt" label="Ngày mua" type="date" />
-          <Input
-            name="purchasePrice"
-            label="Giá mua (đ)"
-            type="number"
-            min={0}
-          />
-          <Input name="warrantyUntil" label="Bảo hành đến" type="date" />
-          <Select
-            name="techCondition"
-            label="Tình trạng kỹ thuật *"
-            required
-            defaultValue="GOOD"
-            options={Object.entries(DEVICE_TYPE_LABELS).map(
-              ([value, label]) => ({
-                value,
-                label,
-              }),
-            )}
-          />
-          <div className="rounded-lg border bg-muted/20 p-3 sm:col-span-2 lg:col-span-3">
-            <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide">
-              Nhập kho ban đầu
-            </h3>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <CatalogCombobox
-                name="initialWarehouseId"
-                label="Kho nhập ban đầu *"
-                type="warehouses"
-                options={opts.warehouses ?? []}
-                value={createValues.initialWarehouseId ?? ""}
-                onValueChange={(value) =>
-                  setCreateValues((current) => ({
-                    ...current,
-                    initialWarehouseId: value,
-                  }))
-                }
-                canCreate={false}
-                onCreated={() => undefined}
-                required
-                placeholder="Tìm hoặc chọn kho..."
-              />
-              <Input
-                name="initialReceiptNote"
-                label="Ghi chú nhập kho"
-                maxLength={500}
-                placeholder="Ví dụ: Nhập tồn ban đầu"
-              />
-            </div>
-          </div>
-          <Textarea
-            name="notes"
-            label="Ghi chú"
-            className="sm:col-span-2 lg:col-span-3"
-          />
-          <p className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-3">
-            Thiết bị sẽ được đưa vào kho đã chọn sau khi lưu. Bộ phận, người giữ
-            và vị trí chỉ thay đổi qua nghiệp vụ cấp phát, thu hồi hoặc điều
-            chuyển.
-          </p>
-          <div className="flex gap-2 sm:col-span-2 lg:col-span-3">
-            <Button type="submit">Lưu thiết bị</Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setShowCreate(false)}
-            >
-              Hủy
-            </Button>
-          </div>
-        </form>
-      )}
-      {state === "loading" && (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" /> Đang tải...
-        </div>
-      )}
-      {state === "error" && (
-        <p
-          role="alert"
-          className="rounded-md bg-red-50 p-4 text-sm text-red-700"
-        >
-          Không có quyền hoặc không thể tải danh sách thiết bị.
-        </p>
-      )}
-      {state === "ready" && rows.length === 0 && (
-        <p className="rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">
-          Chưa có thiết bị.
-        </p>
-      )}
-
-      {state === "ready" && rows.length > 0 && (
-        <div className="space-y-2">
-          <div className="overflow-x-auto rounded-lg border bg-card">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b bg-muted/50">
-                <tr>
-                  <th className="p-3">Mã tài sản</th>
-                  <th className="p-3">Serial</th>
-                  <th className="p-3">Loại</th>
-                  <th className="p-3">Model</th>
-                  <th className="p-3">Kỹ thuật</th>
-                  <th className="p-3">Trạng thái</th>
-                  <th className="p-3">Người giữ</th>
-                  <th className="p-3">Bộ phận</th>
-                  <th className="p-3">Kho</th>
-                  {canManage && <th className="p-3">Thao tác</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr
-                    key={row._id}
-                    className="border-b last:border-0 hover:bg-accent/30"
-                  >
-                    <td className="p-3 font-medium">
-                      <Link
-                        href={`/thiet-bi/${row._id}`}
-                        className="hover:underline"
-                      >
-                        {row.assetCode}
-                      </Link>
-                    </td>
-                    <td className="p-3">{row.serial ?? "—"}</td>
-                    <td className="p-3">{row.deviceTypeId?.name ?? "—"}</td>
-                    <td className="p-3">{row.modelId?.name ?? "—"}</td>
-                    <td className="p-3">
-                      {DEVICE_TYPE_LABELS[row.techCondition] ??
-                        row.techCondition}
-                    </td>
-                    <td className="p-3">
-                      {USAGE_STATUS_LABELS[row.usageStatus] ?? row.usageStatus}
-                    </td>
-                    <td className="p-3">{row.keeperId?.displayName ?? "—"}</td>
-                    <td className="p-3">{row.departmentId?.name ?? "—"}</td>
-                    <td className="p-3">{row.warehouseId?.name ?? "—"}</td>
-                    {canManage && (
-                      <td className="p-3">
-                        <div className="flex gap-1">
-                          <Button asChild size="sm" variant="outline">
-                            <Link href={`/thiet-bi/${row._id}`}>Sửa</Link>
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="destructive"
-                            onClick={() => removeDevice(row)}
-                          >
-                            Xóa
-                          </Button>
-                        </div>
-                      </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <Pagination
-            page={meta?.page ?? 1}
-            totalPages={meta?.totalPages ?? 1}
-            onChange={setPage}
-          />
-        </div>
-      )}
+      {/* Modal Xác nhận xóa */}
+      <ConfirmDialog
+        open={Boolean(deletingTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeletingTarget(null);
+        }}
+        title="Xác nhận xóa thiết bị"
+        description={`Xóa mềm thiết bị ${deletingTarget?.assetCode ?? ""}${deletingTarget?.name ? ` — ${deletingTarget.name}` : ""} khỏi danh sách? Lịch sử cấp phát, thu hồi và sửa chữa sẽ được giữ nguyên.`}
+        confirmLabel="Xác nhận xóa"
+        destructive
+        loading={deleting}
+        onConfirm={confirmDeleteDevice}
+      />
     </div>
+  );
+}
+
+export default function DeviceListPage() {
+  return (
+    <Suspense fallback={<TableSkeleton rows={8} cols={8} />}>
+      <DeviceListContent />
+    </Suspense>
   );
 }

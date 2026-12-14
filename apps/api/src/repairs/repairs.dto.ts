@@ -1,6 +1,4 @@
-import { Type } from "class-transformer";
 import {
-  IsArray,
   IsDateString,
   IsEnum,
   IsInt,
@@ -9,7 +7,6 @@ import {
   IsString,
   Length,
   Min,
-  ValidateNested,
 } from "class-validator";
 import {
   REPAIR_OUTCOMES,
@@ -28,10 +25,10 @@ export class RepairPartLineDto {
 
 export class CreateRepairDto {
   @IsDateString() repairDate!: string;
-  @IsEnum(REPAIR_TARGET_KINDS)
+  @IsEnum(["DEVICE"])
   targetKind!: (typeof REPAIR_TARGET_KINDS)[number];
   @IsOptional() @IsMongoId() deviceId?: string;
-  @IsOptional() @IsMongoId() partSerialId?: string;
+  partSerialId?: string;
   @IsEnum(["GOOD", "DEGRADED", "BROKEN"]) conditionBefore!:
     "GOOD" | "DEGRADED" | "BROKEN";
   @IsString() @Length(1, 2000) issueDescription!: string;
@@ -44,15 +41,11 @@ export class CreateRepairDto {
   @IsOptional() @IsDateString() expectedCompletionAt?: string;
   @IsOptional() @IsInt() @Min(0) inspectionCost?: number;
   @IsOptional() @IsInt() @Min(0) repairCost?: number;
-  @IsOptional() @IsInt() @Min(0) partsCost?: number;
+  partsCost?: number;
   @IsOptional() @IsInt() @Min(0) otherCost?: number;
   @IsOptional() @IsString() @Length(0, 1000) note?: string;
-  @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => RepairPartLineDto)
   parts?: RepairPartLineDto[];
-  @IsOptional() @IsMongoId() partsWarehouseId?: string;
+  partsWarehouseId?: string;
 }
 
 export class UpdateRepairDto extends CreateRepairDto {}
@@ -66,16 +59,12 @@ export class CompleteRepairDto {
   @IsOptional() @IsDateString() completedAt?: string;
   @IsOptional() @IsInt() @Min(0) inspectionCost?: number;
   @IsOptional() @IsInt() @Min(0) repairCost?: number;
-  @IsOptional() @IsInt() @Min(0) partsCost?: number;
+  partsCost?: number;
   @IsOptional() @IsInt() @Min(0) otherCost?: number;
   @IsOptional() @IsMongoId() destinationWarehouseId?: string;
   @IsOptional() @IsMongoId() destinationLocationId?: string;
-  @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => RepairPartLineDto)
   parts?: RepairPartLineDto[];
-  @IsOptional() @IsMongoId() partsWarehouseId?: string;
+  partsWarehouseId?: string;
 }
 
 export class UnrepairableRepairDto {
@@ -86,13 +75,9 @@ export class UnrepairableRepairDto {
   @IsOptional() @IsInt() @Min(0) inspectionCost?: number;
   @IsOptional() @IsInt() @Min(0) repairCost?: number;
   @IsOptional() @IsInt() @Min(0) otherCost?: number;
-  @IsOptional() @IsInt() @Min(0) partsCost?: number;
-  @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => RepairPartLineDto)
+  partsCost?: number;
   parts?: RepairPartLineDto[];
-  @IsOptional() @IsMongoId() partsWarehouseId?: string;
+  partsWarehouseId?: string;
 }
 
 export class CancelRepairDto {
@@ -118,7 +103,7 @@ export class UpdateRepairProgressDto {
   @IsOptional() @IsDateString() expectedCompletionAt?: string;
   @IsOptional() @IsInt() @Min(0) inspectionCost?: number;
   @IsOptional() @IsInt() @Min(0) repairCost?: number;
-  @IsOptional() @IsInt() @Min(0) partsCost?: number;
+  partsCost?: number;
   @IsOptional() @IsInt() @Min(0) otherCost?: number;
   @IsOptional() @IsString() @Length(0, 1000) note?: string;
 }

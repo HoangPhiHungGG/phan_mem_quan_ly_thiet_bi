@@ -47,6 +47,7 @@ import {
   EquipmentImportSessionSchema,
 } from "./equipment-import.schemas";
 import { EquipmentImportService } from "./equipment-import.service";
+import { RepairDocument, RepairDocumentSchema } from "../repairs/repairs.schemas";
 
 @Module({
   imports: [
@@ -68,6 +69,7 @@ import { EquipmentImportService } from "./equipment-import.service";
       { name: InventoryBalance.name, schema: InventoryBalanceSchema },
       { name: InventoryTransaction.name, schema: InventoryTransactionSchema },
       { name: AssetTransaction.name, schema: AssetTransactionSchema },
+      { name: RepairDocument.name, schema: RepairDocumentSchema },
       {
         name: EquipmentImportSession.name,
         schema: EquipmentImportSessionSchema,

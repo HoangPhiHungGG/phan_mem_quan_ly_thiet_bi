@@ -3,7 +3,6 @@ import { notFound } from "next/navigation";
 
 const pageTitles: Record<string, string> = {
   "thiet-bi": "Thiết bị",
-  "linh-kien": "Linh kiện",
   kho: "Kho",
   "cap-phat": "Cấp phát",
   "muon-tra": "Mượn/trả",
@@ -23,6 +22,7 @@ export default async function ModulePage({
 }) {
   const { slug } = await params;
   const key = slug[0] ?? "";
+  if (key === "linh-kien") notFound();
   if (key === "mua-sam") notFound();
   const title = pageTitles[key] ?? "Chức năng";
 

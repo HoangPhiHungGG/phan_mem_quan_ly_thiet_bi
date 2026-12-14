@@ -65,7 +65,14 @@ const populate = [
   { path: "statusHistory.by", select: "displayName employeeCode" },
 ];
 
-const DEVICE_ELIGIBLE_STATUSES = ["IN_STOCK", "IN_USE", "LENT"] as const;
+const DEVICE_ELIGIBLE_STATUSES = [
+  "IN_STOCK",
+  "CHUA_SU_DUNG",
+  "IN_USE",
+  "DANG_SU_DUNG",
+  "LENT",
+  "DANG_CHO_MUON",
+] as const;
 
 @Injectable()
 export class RepairsService {

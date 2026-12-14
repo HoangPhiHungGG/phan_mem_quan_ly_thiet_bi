@@ -10,6 +10,14 @@ export type BootstrapLockDocument = HydratedDocument<BootstrapLock>;
 
 export const PERMISSION_GROUPS = [
   {
+    module: "Linh kiện",
+    permissions: [
+      { code: "parts.read", label: "Xem" },
+      { code: "parts.manage", label: "Quản lý tồn kho" },
+      { code: "components.import", label: "Import Excel" },
+    ],
+  },
+  {
     module: "Tổng quan",
     permissions: [{ code: "dashboard.view", label: "Xem" }],
   },
@@ -19,14 +27,6 @@ export const PERMISSION_GROUPS = [
       { code: "devices.read", label: "Xem" },
       { code: "devices.manage", label: "Tạo, sửa và xóa" },
       { code: "devices.import", label: "Import Excel" },
-    ],
-  },
-  {
-    module: "Linh kiện",
-    permissions: [
-      { code: "parts.read", label: "Xem" },
-      { code: "parts.manage", label: "Tạo, sửa và xóa" },
-      { code: "components.import", label: "Import Excel" },
     ],
   },
   {
@@ -144,9 +144,6 @@ export const LEGACY_PERMISSIONS = [
   "devices.read",
   "devices.manage",
   "devices.import",
-  "parts.read",
-  "parts.manage",
-  "components.import",
   "receipts.read",
   "receipts.manage",
   "opening-balance.manage",

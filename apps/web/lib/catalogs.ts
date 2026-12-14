@@ -65,6 +65,28 @@ export async function loadCatalogOptions(
   }));
 }
 
+export const DEVICE_GROUPS = [
+  "LAPTOP",
+  "CPU",
+  "MONITOR",
+  "PRINTER",
+  "PHONE",
+  "MOUSE",
+  "KEYBOARD",
+] as const;
+
+export type DeviceGroupKey = (typeof DEVICE_GROUPS)[number];
+
+export const DEVICE_GROUP_LABELS: Record<string, string> = {
+  LAPTOP: "Laptop",
+  CPU: "CPU (Máy tính để bàn)",
+  MONITOR: "Màn hình",
+  PRINTER: "Máy in",
+  PHONE: "Điện thoại",
+  MOUSE: "Chuột",
+  KEYBOARD: "Bàn phím",
+};
+
 export const DEVICE_TYPE_LABELS: Record<string, string> = {
   GOOD: "Tốt",
   DEGRADED: "Suy giảm",
@@ -73,13 +95,66 @@ export const DEVICE_TYPE_LABELS: Record<string, string> = {
 
 export const USAGE_STATUS_LABELS: Record<string, string> = {
   NOT_RECEIVED: "Chưa nhập kho",
-  IN_STOCK: "Trong kho",
+  CHUA_SU_DUNG: "Chưa sử dụng",
+  DANG_SU_DUNG: "Đang sử dụng",
+  DANG_BAO_TRI: "Đang bảo trì",
+  DANG_SUA_CHUA: "Đang sửa chữa",
+  HONG: "Hỏng",
+  THANH_LY: "Thanh lý",
+  // Tương thích dữ liệu cũ nếu còn trong DB
+  IN_STOCK: "Chưa sử dụng",
   IN_USE: "Đang sử dụng",
-  REPAIRING: "Đang sửa chữa",
   LENT: "Đang cho mượn",
-  LOST: "Mất thiết bị",
+  REPAIRING: "Đang sửa chữa",
   DISPOSED: "Đã thanh lý",
+  LOST: "Mất thiết bị",
 };
+
+export const FILTERABLE_USAGE_STATUSES: Array<{ value: string; label: string }> = [
+  { value: "CHUA_SU_DUNG", label: "Chưa sử dụng" },
+  { value: "DANG_SU_DUNG", label: "Đang sử dụng" },
+  { value: "DANG_BAO_TRI", label: "Đang bảo trì" },
+  { value: "DANG_SUA_CHUA", label: "Đang sửa chữa" },
+  { value: "HONG", label: "Hỏng" },
+  { value: "THANH_LY", label: "Thanh lý" },
+];
+
+export function getUsageStatusVariant(
+  status?: string,
+): "success" | "info" | "warning" | "destructive" | "neutral" | "default" {
+  switch (status) {
+    case "DANG_SU_DUNG":
+    case "IN_USE":
+      return "info";
+    case "CHUA_SU_DUNG":
+    case "IN_STOCK":
+      return "success";
+    case "DANG_BAO_TRI":
+    case "LENT":
+      return "warning";
+    case "DANG_SUA_CHUA":
+    case "REPAIRING":
+      return "warning";
+    case "HONG":
+    case "LOST":
+      return "destructive";
+    case "THANH_LY":
+    case "DISPOSED":
+    case "NOT_RECEIVED":
+      return "neutral";
+    default:
+      return "default";
+  }
+}
+
+export function getTechConditionVariant(
+  condition?: string,
+): "success" | "warning" | "destructive" | "neutral" {
+  if (condition === "GOOD") return "success";
+  if (condition === "DEGRADED") return "warning";
+  if (condition === "BROKEN") return "destructive";
+  return "neutral";
+}
 
 export const PART_TRACKING_LABELS: Record<string, string> = {
   QUANTITY: "Theo số lượng",

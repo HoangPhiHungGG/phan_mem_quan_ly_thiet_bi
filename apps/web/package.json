@@ -2,7 +2,7 @@
   "name": "@pmqltb/web",
   "version": "0.1.0",
   "private": true,
-  "description": "Frontend - Hệ thống quản lý thiết bị điện tử và linh kiện",
+  "description": "Frontend - Hệ thống quản lý thiết bị IT",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

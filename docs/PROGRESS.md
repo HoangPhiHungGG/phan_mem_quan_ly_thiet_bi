@@ -65,4 +65,4 @@
 - [x] Idempotency-Key cho tạo nháp; khóa trùng cùng nội dung trả phiếu cũ, khác nội dung trả xung đột.
 - [x] Kiểm tra trùng mã tài sản/serial, serial theo số lượng, tham chiếu kho/linh kiện và cạnh tranh cập nhật.
 - [x] Trang Nhập kho, chi tiết phiếu, tồn linh kiện theo kho và lịch sử giao dịch kho.
-- [ ] Đảo phiếu: chưa mở API để tránh đảo sai khi tài sản/hàng đã được dịch chuyển; sẽ thực hiện cùng nghiệp vụ xuất/thu hồi.
+- [x] Đảo phiếu đã hoàn tất: API kiểm tra trạng thái và giao dịch phát sinh bút toán đảo, cập nhật lại thiết bị/tồn kho/serial cùng lịch sử; giao diện phiếu nhập hỗ trợ thao tác đảo.

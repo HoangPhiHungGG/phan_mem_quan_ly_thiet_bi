@@ -51,14 +51,6 @@ type Target = {
   warehouseId?: Ref;
   locationId?: Ref;
 };
-type Part = { _id: string; code: string; name: string; trackingMode: string };
-type RepairPart = {
-  partId: Ref;
-  partSerialId?: Ref | string;
-  serial?: string;
-  quantity: number;
-  note?: string;
-};
 type Repair = {
   _id: string;
   code: string;
@@ -91,7 +83,7 @@ type Repair = {
   otherCost: number;
   totalCost: number;
   repairContent?: string;
-  parts: RepairPart[];
+  parts: Array<{ partId: Ref; serial?: string; quantity: number; note?: string }>;
   partsWarehouseId?: Ref;
   result?: string;
   conditionAfter?: string;
@@ -109,12 +101,6 @@ type Repair = {
   updatedAt: string;
 };
 type Meta = { page: number; limit: number; total: number; totalPages: number };
-type PartLine = {
-  partId: string;
-  partSerialId: string;
-  quantity: number;
-  note: string;
-};
 
 const statusLabels: Record<string, string> = {
   DRAFT: "Nháp",
@@ -205,14 +191,10 @@ export function RepairPage() {
     "DEVICE",
   );
   const [devices, setDevices] = useState<Target[]>([]);
-  const [partSerials, setPartSerials] = useState<Target[]>([]);
-  const [parts, setParts] = useState<Part[]>([]);
   const [warehouses, setWarehouses] = useState<CatalogOption[]>([]);
   const [locations, setLocations] = useState<CatalogOption[]>([]);
   const [outcome, setOutcome] = useState("RETURN_TO_WAREHOUSE");
   const [destinationWarehouseId, setDestinationWarehouseId] = useState("");
-  const [partsWarehouseId, setPartsWarehouseId] = useState("");
-  const [partLines, setPartLines] = useState<PartLine[]>([]);
   const canCreate = hasPermission("repair.create");
   const canEdit = hasPermission("repair.edit");
   const canReceive = hasPermission("repair.receive");
@@ -262,26 +244,14 @@ export function RepairPage() {
   useEffect(() => {
     Promise.all([
       apiFetch<{ data: Target[] }>("/api/repairs/eligible-devices"),
-      apiFetch<{ data: Target[] }>("/api/repairs/eligible-part-serials"),
-      apiFetch<{ data: Part[] }>("/api/parts?limit=100&isActive=true"),
       loadCatalogOptions("warehouses"),
       loadCatalogOptions("locations"),
     ])
-      .then(
-        ([
-          deviceResult,
-          serialResult,
-          partResult,
-          warehouseResult,
-          locationResult,
-        ]) => {
-          setDevices(deviceResult.data);
-          setPartSerials(serialResult.data);
-          setParts(partResult.data);
-          setWarehouses(warehouseResult);
-          setLocations(locationResult);
-        },
-      )
+      .then(([deviceResult, warehouseResult, locationResult]) => {
+        setDevices(deviceResult.data);
+        setWarehouses(warehouseResult);
+        setLocations(locationResult);
+      })
       .catch(() => undefined);
   }, []);
 
@@ -310,8 +280,12 @@ export function RepairPage() {
   }
 
   function openEditor(value: Repair | "new") {
+    if (value !== "new" && value.targetKind !== "DEVICE") {
+      setError("Phiếu sửa chữa cũ này chỉ còn ở chế độ xem.");
+      return;
+    }
     setEditor(value);
-    setTargetKind(value === "new" ? "DEVICE" : value.targetKind);
+    setTargetKind("DEVICE");
     setError("");
   }
   async function saveRepair(event: FormEvent<HTMLFormElement>) {
@@ -322,10 +296,8 @@ export function RepairPage() {
     const number = (name: string) => Number(string(name) || 0);
     const payload = {
       repairDate: string("repairDate"),
-      targetKind,
-      deviceId: targetKind === "DEVICE" ? string("targetId") : undefined,
-      partSerialId:
-        targetKind === "PART_SERIAL" ? string("targetId") : undefined,
+      targetKind: "DEVICE",
+      deviceId: string("targetId"),
       conditionBefore: string("conditionBefore"),
       issueDescription: string("issueDescription"),
       severity: string("severity"),
@@ -337,7 +309,6 @@ export function RepairPage() {
       expectedCompletionAt: optional("expectedCompletionAt"),
       inspectionCost: number("inspectionCost"),
       repairCost: number("repairCost"),
-      partsCost: number("partsCost"),
       otherCost: number("otherCost"),
       note: optional("note"),
     };
@@ -426,7 +397,6 @@ export function RepairPage() {
       expectedCompletionAt: value("expectedCompletionAt") || undefined,
       inspectionCost: Number(value("inspectionCost") || 0),
       repairCost: Number(value("repairCost") || 0),
-      partsCost: Number(value("partsCost") || 0),
       otherCost: Number(value("otherCost") || 0),
       note: value("note"),
     };
@@ -450,9 +420,7 @@ export function RepairPage() {
         ? "PENDING_DISPOSAL"
         : "RETURN_TO_WAREHOUSE",
     );
-    setPartsWarehouseId("");
     setDestinationWarehouseId("");
-    setPartLines([]);
   }
   async function finish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -468,7 +436,6 @@ export function RepairPage() {
       completedAt: value("completedAt") || undefined,
       inspectionCost: Number(value("inspectionCost") || 0),
       repairCost: Number(value("repairCost") || 0),
-      partsCost: Number(value("partsCost") || 0),
       otherCost: Number(value("otherCost") || 0),
       destinationWarehouseId:
         !unrepairable && outcome === "RETURN_TO_WAREHOUSE"
@@ -478,19 +445,6 @@ export function RepairPage() {
         !unrepairable && outcome === "RETURN_TO_WAREHOUSE"
           ? value("destinationLocationId") || undefined
           : undefined,
-      partsWarehouseId: partLines.length ? partsWarehouseId : undefined,
-      parts: partLines.map((line) => {
-        const part = parts.find((item) => item._id === line.partId);
-        const serial = serialOptions[line.partSerialId]?.serial;
-        return {
-          partId: line.partId,
-          partSerialId:
-            part?.trackingMode === "SERIAL" ? line.partSerialId : undefined,
-          serial,
-          quantity: part?.trackingMode === "SERIAL" ? 1 : line.quantity,
-          note: line.note || undefined,
-        };
-      }),
     };
     const path = `/api/repairs/${finishing._id}/${unrepairable ? "unrepairable" : "complete"}`;
     if (
@@ -503,56 +457,19 @@ export function RepairPage() {
       )
     ) {
       setFinishing(null);
-      setPartLines([]);
     }
   }
 
-  const [serialOptions, setSerialOptions] = useState<
-    Record<string, { serial: string; warehouseId?: string }>
-  >({});
-  useEffect(() => {
-    const ids = [
-      ...new Set(partLines.map((line) => line.partId).filter(Boolean)),
-    ];
-    Promise.all(
-      ids.map((id) =>
-        apiFetch<{
-          data: Array<{ _id: string; serial: string; warehouseId?: Ref }>;
-        }>(`/api/parts/${id}/serials?status=IN_STOCK&limit=100`),
-      ),
-    )
-      .then((results) => {
-        const next: Record<string, { serial: string; warehouseId?: string }> =
-          {};
-        for (const result of results)
-          for (const item of result.data) {
-            next[item._id] = {
-              serial: item.serial,
-              warehouseId: item.warehouseId?._id,
-            };
-          }
-        setSerialOptions(next);
-      })
-      .catch(() => setSerialOptions({}));
-  }, [partLines]);
-
   const targetOptions = useMemo(() => {
-    const source = targetKind === "DEVICE" ? devices : partSerials;
-    return source.map((item) => ({
+    return devices.map((item) => ({
       value: item._id,
-      label:
-        targetKind === "DEVICE"
-          ? `${item.assetCode} · ${item.modelId?.name ?? "Chưa có model"}${item.serial ? ` · ${item.serial}` : ""}`
-          : `${item.partId?.name ?? item.partId?.code ?? "Linh kiện"} · ${item.serial}`,
+      label: `${item.assetCode} · ${item.modelId?.name ?? "Chưa có model"}${item.serial ? ` · ${item.serial}` : ""}`,
     }));
-  }, [devices, partSerials, targetKind]);
+  }, [devices]);
   const editRow = editor !== "new" ? editor : null;
   const selectedTarget = editRow
     ? {
-        value:
-          editRow.targetKind === "DEVICE"
-            ? (editRow.deviceId?._id ?? "")
-            : (editRow.partSerialId?._id ?? ""),
+        value: editRow.deviceId?._id ?? "",
         label: `${editRow.assetCode ?? editRow.targetName ?? "Thiết bị"}${editRow.serial ? ` · ${editRow.serial}` : ""}`,
       }
     : null;
@@ -686,7 +603,7 @@ export function RepairPage() {
         <EmptyState
           icon={<Wrench className="h-8 w-8 text-muted-foreground" />}
           title="Chưa có phiếu sửa chữa"
-          description="Tạo phiếu khi phát hiện thiết bị hoặc linh kiện serial bị hỏng."
+          description="Tạo phiếu khi phát hiện thiết bị bị hỏng."
           action={
             canCreate
               ? { label: "Tạo phiếu", onClick: () => openEditor("new") }
@@ -861,17 +778,12 @@ export function RepairPage() {
               label="Đối tượng *"
               value={targetKind}
               disabled={!!editRow}
-              onChange={(e) =>
-                setTargetKind(e.target.value as "DEVICE" | "PART_SERIAL")
-              }
-              options={[
-                { value: "DEVICE", label: "Thiết bị có mã tài sản" },
-                { value: "PART_SERIAL", label: "Linh kiện theo serial" },
-              ]}
+              onChange={() => setTargetKind("DEVICE")}
+              options={[{ value: "DEVICE", label: "Thiết bị" }]}
             />
             <Select
               name="targetId"
-              label="Thiết bị / linh kiện *"
+              label="Thiết bị *"
               required
               disabled={!!editRow}
               defaultValue={selectedTarget?.value}
@@ -960,13 +872,6 @@ export function RepairPage() {
               defaultValue={editRow?.repairCost ?? 0}
             />
             <Input
-              name="partsCost"
-              label="Chi phí linh kiện"
-              type="number"
-              min={0}
-              defaultValue={editRow?.partsCost ?? 0}
-            />
-            <Input
               name="otherCost"
               label="Chi phí khác"
               type="number"
@@ -1044,13 +949,6 @@ export function RepairPage() {
               type="number"
               min={0}
               defaultValue={progress.repairCost}
-            />
-            <Input
-              name="partsCost"
-              label="Chi phí linh kiện"
-              type="number"
-              min={0}
-              defaultValue={progress.partsCost}
             />
             <Input
               name="otherCost"
@@ -1167,13 +1065,6 @@ export function RepairPage() {
                 defaultValue={finishing.repairCost}
               />
               <Input
-                name="partsCost"
-                label="Chi phí linh kiện"
-                type="number"
-                min={0}
-                defaultValue={finishing.partsCost}
-              />
-              <Input
                 name="otherCost"
                 label="Chi phí khác"
                 type="number"
@@ -1181,144 +1072,6 @@ export function RepairPage() {
                 defaultValue={finishing.otherCost}
               />
             </div>
-            <section className="space-y-3 rounded-lg border p-4">
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div>
-                  <h3 className="font-semibold">Linh kiện thay thế</h3>
-                  <p className="text-xs text-muted-foreground">
-                    Tồn kho chỉ bị trừ khi hoàn tất thành công.
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    setPartLines((current) => [
-                      ...current,
-                      { partId: "", partSerialId: "", quantity: 1, note: "" },
-                    ])
-                  }
-                >
-                  <Plus /> Thêm linh kiện
-                </Button>
-              </div>
-              {partLines.length > 0 && (
-                <Select
-                  label="Kho lấy linh kiện *"
-                  value={partsWarehouseId}
-                  onChange={(e) => setPartsWarehouseId(e.target.value)}
-                  required
-                  placeholder="Chọn kho xuất"
-                  options={warehouses}
-                />
-              )}
-              {partLines.map((line, index) => {
-                const part = parts.find((item) => item._id === line.partId);
-                const serials = Object.entries(serialOptions)
-                  .filter(
-                    ([, item]) =>
-                      !partsWarehouseId ||
-                      item.warehouseId === partsWarehouseId,
-                  )
-                  .map(([value, item]) => ({ value, label: item.serial }));
-                return (
-                  <div
-                    key={index}
-                    className="grid gap-2 rounded-md bg-muted/40 p-3 sm:grid-cols-[2fr_1.2fr_.6fr_1.5fr_auto]"
-                  >
-                    <Select
-                      label="Linh kiện *"
-                      value={line.partId}
-                      onChange={(e) =>
-                        setPartLines((current) =>
-                          current.map((item, i) =>
-                            i === index
-                              ? {
-                                  ...item,
-                                  partId: e.target.value,
-                                  partSerialId: "",
-                                  quantity: 1,
-                                }
-                              : item,
-                          ),
-                        )
-                      }
-                      required
-                      placeholder="Chọn linh kiện"
-                      options={parts.map((item) => ({
-                        value: item._id,
-                        label: `${item.code} · ${item.name}`,
-                      }))}
-                    />
-                    {part?.trackingMode === "SERIAL" ? (
-                      <Select
-                        label="Serial *"
-                        value={line.partSerialId}
-                        onChange={(e) =>
-                          setPartLines((current) =>
-                            current.map((item, i) =>
-                              i === index
-                                ? { ...item, partSerialId: e.target.value }
-                                : item,
-                            ),
-                          )
-                        }
-                        required
-                        placeholder="Chọn serial"
-                        options={serials}
-                      />
-                    ) : (
-                      <div />
-                    )}
-                    <Input
-                      label="Số lượng *"
-                      type="number"
-                      min={1}
-                      disabled={part?.trackingMode === "SERIAL"}
-                      value={
-                        part?.trackingMode === "SERIAL" ? 1 : line.quantity
-                      }
-                      onChange={(e) =>
-                        setPartLines((current) =>
-                          current.map((item, i) =>
-                            i === index
-                              ? { ...item, quantity: Number(e.target.value) }
-                              : item,
-                          ),
-                        )
-                      }
-                    />
-                    <Input
-                      label="Ghi chú"
-                      value={line.note}
-                      onChange={(e) =>
-                        setPartLines((current) =>
-                          current.map((item, i) =>
-                            i === index
-                              ? { ...item, note: e.target.value }
-                              : item,
-                          ),
-                        )
-                      }
-                    />
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      size="icon"
-                      className="mt-5"
-                      onClick={() =>
-                        setPartLines((current) =>
-                          current.filter((_, i) => i !== index),
-                        )
-                      }
-                    >
-                      <Trash2 />
-                    </Button>
-                  </div>
-                );
-              })}
-            </section>
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
@@ -1398,43 +1151,11 @@ export function RepairPage() {
                 ["Ghi chú", detail.note],
               ]}
             />
-            <section className="rounded-lg border p-4">
-              <h3 className="mb-3 font-semibold">Linh kiện thay thế</h3>
-              {detail.parts?.length ? (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b">
-                        <th className="p-2 text-left">Linh kiện</th>
-                        <th className="p-2 text-left">Serial</th>
-                        <th className="p-2 text-right">Số lượng</th>
-                        <th className="p-2 text-left">Ghi chú</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {detail.parts.map((line, index) => (
-                        <tr key={index} className="border-b last:border-0">
-                          <td className="p-2">{refName(line.partId)}</td>
-                          <td className="p-2">{line.serial ?? "—"}</td>
-                          <td className="p-2 text-right">{line.quantity}</td>
-                          <td className="p-2">{line.note ?? "—"}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  Không sử dụng linh kiện thay thế.
-                </p>
-              )}
-            </section>
             <DetailBlock
               title="Chi phí"
               values={[
                 ["Kiểm tra", formatMoney(detail.inspectionCost)],
                 ["Sửa chữa", formatMoney(detail.repairCost)],
-                ["Linh kiện", formatMoney(detail.partsCost)],
                 ["Chi phí khác", formatMoney(detail.otherCost)],
                 ["Tổng chi phí", formatMoney(detail.totalCost)],
               ]}
@@ -1488,7 +1209,7 @@ export function RepairPage() {
                   href={
                     detail.deviceId?._id
                       ? `/thiet-bi/${detail.deviceId._id}`
-                      : "/linh-kien"
+                      : "/thiet-bi"
                   }
                 >
                   Xem hồ sơ đối tượng

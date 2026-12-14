@@ -57,6 +57,8 @@ import {
   DisplayCodeCounterSchema,
 } from "../display-codes/display-code.schemas";
 import { DisplayCodeService } from "../display-codes/display-code.service";
+import { RepairDocument, RepairDocumentSchema } from "../repairs/repairs.schemas";
+import { WarehouseViewService } from "../inventory/warehouse-view.service";
 
 // Opt-in, real MongoDB replica set. A unique database keeps application data untouched.
 const integration = process.env.EQUIPMENT_TEST_MONGODB_URI
@@ -71,6 +73,7 @@ integration("Parts API initial stock with real MongoDB transactions", () => {
   let balances: Model<InventoryBalance>;
   let transactions: Model<InventoryTransaction>;
   let assetTransactions: Model<AssetTransaction>;
+  let warehouseView: WarehouseViewService;
   let serials: Model<PartSerial>;
   let itemModels: Model<ItemModel>;
   let deviceTypes: Model<DeviceType>;
@@ -115,6 +118,12 @@ integration("Parts API initial stock with real MongoDB transactions", () => {
     transactions = connection.model(
       InventoryTransaction.name,
       InventoryTransactionSchema,
+    );
+    warehouseView = new WarehouseViewService(
+      warehouses,
+      devices,
+      balances,
+      transactions,
     );
     assetTransactions = connection.model(
       AssetTransaction.name,
@@ -161,6 +170,7 @@ integration("Parts API initial stock with real MongoDB transactions", () => {
       balances,
       transactions,
       assetTransactions,
+      connection.model(RepairDocument.name, RepairDocumentSchema),
       audit,
       displayCodes,
     );
@@ -242,7 +252,7 @@ integration("Parts API initial stock with real MongoDB transactions", () => {
       }
     ).data;
     expect(String(data.warehouseId)).toBe(warehouseId);
-    expect(data.usageStatus).toBe("IN_STOCK");
+    expect(data.usageStatus).toBe("CHUA_SU_DUNG");
     expect(
       await assetTransactions.findOne({
         deviceId: data._id,
@@ -253,8 +263,19 @@ integration("Parts API initial stock with real MongoDB transactions", () => {
       }),
     ).toBeTruthy();
     expect(
-      await devices.countDocuments({ warehouseId, usageStatus: "IN_STOCK" }),
+      await devices.countDocuments({
+        warehouseId,
+        usageStatus: "CHUA_SU_DUNG",
+      }),
     ).toBe(1);
+    const warehouseSummary = await warehouseView.summary(warehouseId);
+    expect(warehouseSummary.data.devices.total).toBe(1);
+    expect(warehouseSummary.data.devices.available).toBe(1);
+    const warehouseDevices = await warehouseView.listDevices(warehouseId, {
+      page: "1",
+      limit: "20",
+    });
+    expect(warehouseDevices.data.some((item) => item.assetCode === "IT-PC-001")).toBe(true);
     const available = await request(app.getHttpServer())
       .get(`/api/devices?available=true&warehouseId=${warehouseId}`)
       .expect(200);
@@ -691,7 +712,7 @@ integration("Parts API initial stock with real MongoDB transactions", () => {
     ).toBe(100);
   });
 
-  it("declares separate import permissions for device and component routes", () => {
+  it("declares import permission for device preview route", () => {
     expect(
       Reflect.getMetadata(
         PERMISSIONS_KEY,
@@ -700,12 +721,5 @@ integration("Parts API initial stock with real MongoDB transactions", () => {
         EquipmentController.prototype.previewDevices,
       ),
     ).toEqual(["devices.import"]);
-    expect(
-      Reflect.getMetadata(
-        PERMISSIONS_KEY,
-        // eslint-disable-next-line @typescript-eslint/unbound-method
-        EquipmentController.prototype.commitParts,
-      ),
-    ).toEqual(["components.import"]);
   });
 });

@@ -35,6 +35,7 @@ function equipment(models: {
     generic,
     generic,
     generic,
+    generic,
     { write: jest.fn() } as any,
     { nextCode: jest.fn().mockResolvedValue("R0001") } as any,
   );
@@ -84,6 +85,7 @@ describe("Model scope between Device and Component", () => {
           warehouseId: "507f1f77bcf86cd799439014",
           deviceTypeId: "507f1f77bcf86cd799439015",
           modelId: "507f1f77bcf86cd799439013",
+          deviceGroup: "CPU",
           techCondition: "GOOD",
         },
         actor,

@@ -21,6 +21,7 @@ import {
   CreateWarehouseDto,
   ListQueryDto,
   ResetPasswordDto,
+  UpdateDepartmentDto,
   UpdateRoleDto,
   UpdateUserDto,
   UpdateUserStatusDto,
@@ -223,6 +224,24 @@ export class IdentityController {
   @ApiOperation({ summary: "Tạo bộ phận" })
   createDepartment(@Body() input: CreateDepartmentDto) {
     return this.identity.createDepartment(input);
+  }
+
+  @Patch("departments/:id")
+  @RequirePermissions("departments.manage")
+  @ApiOperation({ summary: "Cập nhật thông tin bộ phận" })
+  updateDepartment(
+    @Param("id") id: string,
+    @Body() input: UpdateDepartmentDto,
+    @CurrentUser() actor: CurrentActor,
+  ) {
+    return this.identity.updateDepartment(id, input, actor);
+  }
+
+  @Delete("departments/:id")
+  @RequirePermissions("departments.manage")
+  @ApiOperation({ summary: "Xóa bộ phận nếu chưa có dữ liệu liên quan" })
+  removeDepartment(@Param("id") id: string, @CurrentUser() actor: CurrentActor) {
+    return this.identity.removeDepartment(id, actor);
   }
 
   @Get("warehouses")

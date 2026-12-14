@@ -207,6 +207,35 @@ export class CreateDepartmentDto {
   parentId?: string;
 }
 
+export class UpdateDepartmentDto {
+  @IsOptional()
+  @IsString()
+  @Length(1, 50)
+  code?: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(1, 150)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 500)
+  description?: string;
+
+  @IsOptional()
+  @IsMongoId()
+  parentId?: string;
+
+  @IsOptional()
+  @IsMongoId()
+  managerKeeperId?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
 export class CreateWarehouseDto {
   @IsOptional()
   @IsString()

@@ -4,7 +4,12 @@ import { Connection, Model, Types } from "mongoose";
 import type { CurrentActor } from "../auth/auth.types";
 import { AuditLog } from "../auth/auth.schemas";
 import { DeviceType, Keeper } from "../catalog/catalog.schemas";
-import { Device, Part } from "../equipment/equipment.schemas";
+import {
+  DEVICE_GROUPS,
+  DEVICE_GROUP_LABELS,
+  Device,
+  Part,
+} from "../equipment/equipment.schemas";
 import { Department, User } from "../identity/identity.schemas";
 import {
   InventoryBalance,
@@ -222,12 +227,14 @@ export class DashboardService {
     const [
       assets,
       deviceStatus,
+      deviceGroups,
       deviceTypes,
       departments,
       alerts,
       loans,
       repairs,
       activities,
+      allocationTrend,
     ] = await Promise.all([
       this.assetKpis(
         canDevices,
@@ -236,8 +243,12 @@ export class DashboardService {
         deviceScope,
         repairScope,
         transactionScope,
+        actualNow,
       ),
       canDevices ? this.deviceStatus(deviceScope) : Promise.resolve(undefined),
+      canDevices
+        ? this.deviceGroupDistribution(deviceScope)
+        : Promise.resolve(undefined),
       canDevices
         ? this.deviceTypeDistribution(deviceScope)
         : Promise.resolve(undefined),
@@ -248,6 +259,7 @@ export class DashboardService {
         actualNow,
         loanToday,
         dueSoon,
+        deviceScope,
         operationScope,
         repairScope,
         transactionScope,
@@ -262,6 +274,9 @@ export class DashboardService {
         ? this.attentionRepairs(repairScope, actualNow)
         : Promise.resolve(undefined),
       this.recentActivities(actor),
+      canOperations
+        ? this.allocationTrendStats(operationScope, actualNow)
+        : Promise.resolve(undefined),
     ]);
 
     const admin =
@@ -281,12 +296,14 @@ export class DashboardService {
         },
         assets,
         deviceStatus,
+        deviceGroups,
         deviceTypes,
         departments,
         alerts,
         loans,
         repairs,
         recentActivities: activities,
+        allocationTrend,
         system: admin
           ? {
               api: "ok",
@@ -389,46 +406,90 @@ export class DashboardService {
     deviceScope: Filter,
     repairScope: Filter,
     transactionScope: Filter,
+    now: Date,
   ) {
     const active = {
       isActive: true,
-      usageStatus: { $ne: "DISPOSED" },
+      usageStatus: { $nin: ["THANH_LY", "DISPOSED"] },
       ...deviceScope,
     };
-    const [total, inUse, inStock, repairingDevices, partRows, activeRepairs] =
-      await Promise.all([
-        canDevices ? this.devices.countDocuments(active) : undefined,
-        canDevices
-          ? this.devices.countDocuments({
-              ...active,
-              usageStatus: { $in: ["IN_USE", "LENT"] },
-            })
-          : undefined,
-        canDevices
-          ? this.devices.countDocuments({ ...active, usageStatus: "IN_STOCK" })
-          : undefined,
-        canDevices
-          ? this.devices.countDocuments({ ...active, usageStatus: "REPAIRING" })
-          : undefined,
-        canParts
-          ? this.balances.aggregate<{ total: number }>([
-              { $match: transactionScope },
-              { $group: { _id: null, total: { $sum: "$quantity" } } },
-            ])
-          : [],
-        canRepairs
-          ? this.repairs.countDocuments({
-              status: { $in: ["RECEIVED", "REPAIRING"] },
-              ...repairScope,
-            })
-          : undefined,
-      ]);
+    const warrantyLimit = new Date(now);
+    warrantyLimit.setDate(warrantyLimit.getDate() + 30);
+    const [
+      total,
+      inUse,
+      inStock,
+      repairingDevices,
+      maintainingDevices,
+      brokenDevices,
+      expiringWarranty,
+      partRows,
+      activeRepairs,
+    ] = await Promise.all([
+      canDevices ? this.devices.countDocuments(active) : undefined,
+      canDevices
+        ? this.devices.countDocuments({
+            ...active,
+            usageStatus: { $in: ["DANG_SU_DUNG", "IN_USE", "LENT"] },
+          })
+        : undefined,
+      canDevices
+        ? this.devices.countDocuments({
+            ...active,
+            usageStatus: { $in: ["CHUA_SU_DUNG", "IN_STOCK"] },
+          })
+        : undefined,
+      canDevices
+        ? this.devices.countDocuments({
+            ...active,
+            usageStatus: { $in: ["DANG_SUA_CHUA", "REPAIRING"] },
+          })
+        : undefined,
+      canDevices
+        ? this.devices.countDocuments({
+            ...active,
+            usageStatus: "DANG_BAO_TRI",
+          })
+        : undefined,
+      canDevices
+        ? this.devices.countDocuments({
+            ...active,
+            $or: [{ usageStatus: "HONG" }, { techCondition: "BROKEN" }],
+          })
+        : undefined,
+      canDevices
+        ? this.devices.countDocuments({
+            ...active,
+            warrantyUntil: { $gte: now, $lte: warrantyLimit },
+          })
+        : undefined,
+      canParts
+        ? this.balances.aggregate<{ total: number }>([
+            { $match: transactionScope },
+            { $group: { _id: null, total: { $sum: "$quantity" } } },
+          ])
+        : [],
+      canRepairs
+        ? this.repairs.countDocuments({
+            status: { $in: ["RECEIVED", "REPAIRING"] },
+            ...repairScope,
+          })
+        : undefined,
+    ]);
     return {
       totalDevices: total,
       inUseDevices: inUse,
       inStockDevices: inStock,
+      maintaining: maintainingDevices,
+      broken: brokenDevices,
+      expiringWarranty,
       partStock: canParts ? (partRows[0]?.total ?? 0) : undefined,
-      repairing: canRepairs ? activeRepairs : repairingDevices,
+      repairing:
+        canRepairs &&
+        typeof activeRepairs === "number" &&
+        activeRepairs > (repairingDevices ?? 0)
+          ? activeRepairs
+          : repairingDevices,
     };
   }
 
@@ -437,38 +498,124 @@ export class DashboardService {
       { $match: { isActive: true, ...scope } },
       { $group: { _id: "$usageStatus", count: { $sum: 1 } } },
     ]);
-    const counts = new Map(rows.map((row) => [row._id, row.count]));
-    const separateStatuses = new Set([
-      "IN_STOCK",
-      "IN_USE",
-      "LENT",
-      "IN_TRANSIT",
-      "REPAIRING",
-      "DISPOSED",
-    ]);
-    const other = rows
-      .filter((row) => !separateStatuses.has(row._id))
-      .reduce((sum, row) => sum + row.count, 0);
-    const definitions = [
-      ["IN_STOCK", "Trong kho"],
-      ["IN_USE", "Đã cấp phát"],
-      ["LENT", "Đang cho mượn"],
-      ["IN_TRANSIT", "Đang điều chuyển"],
-      ["REPAIRING", "Đang sửa chữa"],
-      ["OTHER", "Khác"],
-      ["DISPOSED", "Đã thanh lý"],
+    const raw = new Map(rows.map((row) => [row._id, row.count]));
+    const sumOf = (...keys: string[]) =>
+      keys.reduce((sum, key) => sum + (raw.get(key) ?? 0), 0);
+    return [
+      {
+        key: "DANG_SU_DUNG",
+        label: "Đang sử dụng",
+        count: sumOf("DANG_SU_DUNG", "IN_USE", "LENT"),
+      },
+      {
+        key: "CHUA_SU_DUNG",
+        label: "Chưa sử dụng",
+        count: sumOf("CHUA_SU_DUNG", "IN_STOCK"),
+      },
+      {
+        key: "DANG_SUA_CHUA",
+        label: "Đang sửa chữa",
+        count: sumOf("DANG_SUA_CHUA", "REPAIRING"),
+      },
+      {
+        key: "DANG_BAO_TRI",
+        label: "Đang bảo trì",
+        count: sumOf("DANG_BAO_TRI"),
+      },
+      {
+        key: "HONG",
+        label: "Hỏng",
+        count: sumOf("HONG"),
+      },
+      {
+        key: "THANH_LY",
+        label: "Thanh lý",
+        count: sumOf("THANH_LY", "DISPOSED"),
+      },
     ];
-    return definitions.map(([key, label]) => ({
+  }
+
+  private async deviceGroupDistribution(scope: Filter) {
+    const rows = await this.devices.aggregate<{ _id: string; count: number }>([
+      {
+        $match: {
+          isActive: true,
+          usageStatus: { $nin: ["THANH_LY", "DISPOSED"] },
+          ...scope,
+        },
+      },
+      { $group: { _id: "$deviceGroup", count: { $sum: 1 } } },
+    ]);
+    const counts = new Map(rows.map((row) => [row._id, row.count]));
+    return DEVICE_GROUPS.map((key) => ({
       key,
-      label,
-      count: key === "OTHER" ? other : (counts.get(key) ?? 0),
+      name: DEVICE_GROUP_LABELS[key] ?? key,
+      count: counts.get(key) ?? 0,
     }));
+  }
+
+  private async allocationTrendStats(scope: Filter, now: Date) {
+    const start = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+    const rows = await this.operations.aggregate<{
+      _id: { month: string; type: string };
+      count: number;
+    }>([
+      {
+        $match: {
+          status: { $in: ["COMPLETED", "PARTIAL"] },
+          type: { $in: ["ISSUE", "RECOVERY", "LOAN"] },
+          operationDate: { $gte: start },
+          ...scope,
+        },
+      },
+      {
+        $group: {
+          _id: {
+            month: {
+              $dateToString: {
+                format: "%Y-%m",
+                date: "$operationDate",
+                timezone: "Asia/Ho_Chi_Minh",
+              },
+            },
+            type: "$type",
+          },
+          count: { $sum: 1 },
+        },
+      },
+    ]);
+    const lookup = new Map(
+      rows.map((row) => [`${row._id.month}:${row._id.type}`, row.count]),
+    );
+    const points: Array<{
+      key: string;
+      label: string;
+      issue: number;
+      recovery: number;
+      loan: number;
+    }> = [];
+    for (let i = 5; i >= 0; i -= 1) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      points.push({
+        key,
+        label: `T${d.getMonth() + 1}/${String(d.getFullYear()).slice(-2)}`,
+        issue: lookup.get(`${key}:ISSUE`) ?? 0,
+        recovery: lookup.get(`${key}:RECOVERY`) ?? 0,
+        loan: lookup.get(`${key}:LOAN`) ?? 0,
+      });
+    }
+    return points;
   }
 
   private deviceTypeDistribution(scope: Filter) {
     return this.devices.aggregate<{ id: string; name: string; count: number }>([
       {
-        $match: { isActive: true, usageStatus: { $ne: "DISPOSED" }, ...scope },
+        $match: {
+          isActive: true,
+          usageStatus: { $nin: ["THANH_LY", "DISPOSED"] },
+          ...scope,
+        },
       },
       { $group: { _id: "$deviceTypeId", count: { $sum: 1 } } },
       {
@@ -495,7 +642,7 @@ export class DashboardService {
       {
         $match: {
           isActive: true,
-          usageStatus: { $ne: "DISPOSED" },
+          usageStatus: { $nin: ["THANH_LY", "DISPOSED"] },
           departmentId: { $exists: true },
           ...scope,
         },
@@ -524,6 +671,7 @@ export class DashboardService {
       actualNow: Date;
       loanToday: Date;
       dueSoon: Date;
+      deviceScope: Filter;
       operationScope: Filter;
       repairScope: Filter;
       transactionScope: Filter;
@@ -536,6 +684,7 @@ export class DashboardService {
       actualNow,
       loanToday,
       dueSoon,
+      deviceScope,
       operationScope,
       repairScope,
       transactionScope,
@@ -560,6 +709,35 @@ export class DashboardService {
       tasks.push(
         query.then((count) => ({ key, label, count, severity, href })),
       );
+
+    if (has(actor, "devices.read")) {
+      const warrantyLimit = new Date(actualNow);
+      warrantyLimit.setDate(warrantyLimit.getDate() + 30);
+      add(
+        "expiring-warranty",
+        "Thiết bị sắp hết hạn bảo hành (30 ngày)",
+        "warning",
+        "/thiet-bi?warrantyStatus=expiring",
+        this.devices.countDocuments({
+          isActive: true,
+          usageStatus: { $nin: ["THANH_LY", "DISPOSED"] },
+          warrantyUntil: { $gte: actualNow, $lte: warrantyLimit },
+          ...deviceScope,
+        }),
+      );
+      add(
+        "broken-devices",
+        "Thiết bị hỏng cần kiểm tra / xử lý",
+        "danger",
+        "/thiet-bi?techCondition=BROKEN",
+        this.devices.countDocuments({
+          isActive: true,
+          usageStatus: { $nin: ["THANH_LY", "DISPOSED"] },
+          $or: [{ usageStatus: "HONG" }, { techCondition: "BROKEN" }],
+          ...deviceScope,
+        }),
+      );
+    }
 
     if (has(actor, "operations.read")) {
       const loan = {
@@ -608,6 +786,35 @@ export class DashboardService {
         this.repairs.countDocuments({ status: "DRAFT", ...repairScope }),
       );
     }
+    if (has(actor, "devices.read")) {
+      const warrantyLimit = new Date(actualNow);
+      warrantyLimit.setDate(warrantyLimit.getDate() + 30);
+      add(
+        "expiring-warranty",
+        "Thiết bị sắp hết hạn bảo hành (30 ngày)",
+        "warning",
+        "/thiet-bi?warrantyStatus=expiring",
+        this.devices.countDocuments({
+          isActive: true,
+          usageStatus: { $nin: ["THANH_LY", "DISPOSED"] },
+          warrantyUntil: { $gte: actualNow, $lte: warrantyLimit },
+          ...deviceScope,
+        }),
+      );
+      add(
+        "broken-devices",
+        "Thiết bị hỏng cần kiểm tra / xử lý",
+        "danger",
+        "/thiet-bi?techCondition=BROKEN",
+        this.devices.countDocuments({
+          isActive: true,
+          usageStatus: { $nin: ["THANH_LY", "DISPOSED"] },
+          $or: [{ usageStatus: "HONG" }, { techCondition: "BROKEN" }],
+          ...deviceScope,
+        }),
+      );
+    }
+
     if (has(actor, "operations.read")) {
       draftQueries.push(
         this.operations.countDocuments({ status: "DRAFT", ...operationScope }),

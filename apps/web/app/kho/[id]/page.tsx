@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import {
   ArrowLeft,
-  Boxes,
   CheckCircle2,
   Eye,
   History,
@@ -13,6 +12,7 @@ import {
   PackageCheck,
   RefreshCw,
   UserRound,
+  Wrench,
   Warehouse as WarehouseIcon,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
@@ -49,14 +49,13 @@ type Warehouse = {
 type Summary = {
   warehouse: Warehouse;
   storageLocationCount: number;
-  devices: { total: number; available: number; inUse: number; lent: number };
-  parts: {
-    types: number;
-    quantity: number;
-    low: number;
-    out: number;
-    missingParts: number;
-    negativeBalances: number;
+  devices: {
+    total: number;
+    available: number;
+    inUse: number;
+    lent: number;
+    repairing: number;
+    maintenance: number;
   };
 };
 type Device = {
@@ -70,16 +69,6 @@ type Device = {
   location?: Ref;
   usageStatus: string;
   techCondition: string;
-};
-type Part = {
-  _id: string;
-  partId: string;
-  quantity: number;
-  stockStatus: string;
-  part?: { code?: string; name?: string; minQty?: number; isActive?: boolean };
-  unit?: Ref;
-  componentType?: Ref;
-  model?: Ref;
 };
 type Transaction = {
   _id: string;
@@ -167,29 +156,11 @@ const usageOptions = [
     IN_TRANSIT: "Đang vận chuyển",
   }).map(([value, label]) => ({ value, label })),
 ];
-const stockOptions = [
-  { value: "AVAILABLE", label: "Còn hàng" },
-  { value: "LOW", label: "Sắp hết" },
-  { value: "OUT", label: "Hết hàng" },
-];
 const number = (value: number) => value.toLocaleString("vi-VN");
 const date = (value?: string) =>
   value
     ? new Date(value).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })
     : "Chưa có thời gian";
-const unitLabel = (value?: string) => {
-  if (!value) return "—";
-  const map: Record<string, string> = {
-    cai: "Cái",
-    chiec: "Chiếc",
-    bo: "Bộ",
-    soi: "Sợi",
-    hop: "Hộp",
-    thanh: "Thanh",
-    cuon: "Cuộn",
-  };
-  return map[value.trim().toLowerCase()] ?? value;
-};
 const condition = (value?: string) =>
   ({
     ...DEVICE_TYPE_LABELS,
@@ -202,27 +173,11 @@ const condition = (value?: string) =>
   })[value ?? ""] ??
   value ??
   "—";
-function StockBadge({ status }: { status: string }) {
-  return (
-    <Badge
-      variant={
-        status === "AVAILABLE"
-          ? "success"
-          : status === "LOW"
-            ? "warning"
-            : "destructive"
-      }
-    >
-      {stockOptions.find((option) => option.value === status)?.label ??
-        (status === "INVALID" ? "Số dư âm" : "Chưa xác định")}
-    </Badge>
-  );
-}
 function UsageBadge({ status }: { status: string }) {
   return (
     <Badge
       variant={
-        status === "IN_STOCK"
+        ["IN_STOCK", "CHUA_SU_DUNG"].includes(status)
           ? "success"
           : ["REPAIRING", "LOST"].includes(status)
             ? "destructive"
@@ -321,13 +276,11 @@ export default function WarehouseDetailPage() {
   const id = warehouseId ?? params.id;
   const { hasPermission } = useAuth();
   const canDevices = hasPermission("devices.read"),
-    canParts = hasPermission("parts.read"),
     canCatalog = hasPermission("catalog.read"),
     canWarehouse = hasPermission("warehouses.read");
-  const canSummary = canDevices && canParts && canWarehouse;
+  const canSummary = canDevices && canWarehouse;
   const canHistory =
     canDevices &&
-    canParts &&
     hasPermission("operations.read") &&
     hasPermission("receipts.read");
   const [warehouse, setWarehouse] = useState<Warehouse | null>(null);
@@ -335,21 +288,14 @@ export default function WarehouseDetailPage() {
   const [error, setError] = useState("");
   const [loadingSummary, setLoadingSummary] = useState(true);
   const [version, setVersion] = useState(0);
-  const [activeTab, setActiveTab] = useState<"devices" | "parts" | "history">(
+  const [activeTab, setActiveTab] = useState<"devices" | "history">(
     "devices",
   );
   const [types, setTypes] = useState<CatalogOption[]>([]);
-  const [componentTypes, setComponentTypes] = useState<CatalogOption[]>([]);
   const [deviceFilters, setDeviceFilters] = useState({
     q: "",
     status: "",
     deviceTypeId: "",
-    page: 1,
-  });
-  const [partFilters, setPartFilters] = useState({
-    q: "",
-    status: "",
-    componentTypeId: "",
     page: 1,
   });
   const [historyFilters, setHistoryFilters] = useState({
@@ -357,8 +303,6 @@ export default function WarehouseDetailPage() {
     type: "",
     from: "",
     to: "",
-    partId: "",
-    partLabel: "",
     page: 1,
   });
   const historyRef = useRef<HTMLElement>(null);
@@ -373,15 +317,9 @@ export default function WarehouseDetailPage() {
       : null,
     version,
   );
-  const parts = usePage<Part>(
-    canParts
-      ? `${base}/parts?${new URLSearchParams({ q: partFilters.q, status: partFilters.status, componentTypeId: partFilters.componentTypeId, page: String(partFilters.page), limit: "20" })}`
-      : null,
-    version,
-  );
   const history = usePage<Transaction>(
     canHistory
-      ? `${base}/history?${new URLSearchParams({ q: historyFilters.q, type: historyFilters.type, from: historyFilters.from, to: historyFilters.to, partId: historyFilters.partId, page: String(historyFilters.page), limit: "20" })}`
+      ? `${base}/history?${new URLSearchParams({ q: historyFilters.q, type: historyFilters.type, from: historyFilters.from, to: historyFilters.to, page: String(historyFilters.page), limit: "20" })}`
       : null,
     version,
   );
@@ -423,14 +361,8 @@ export default function WarehouseDetailPage() {
   }, [base, id, version, canSummary, canWarehouse]);
   useEffect(() => {
     if (canCatalog)
-      void Promise.all([
-        loadCatalogOptions("device-types"),
-        loadCatalogOptions("component-types"),
-      ])
-        .then(([deviceTypes, partTypes]) => {
-          setTypes(deviceTypes);
-          setComponentTypes(partTypes);
-        })
+      void loadCatalogOptions("device-types")
+        .then(setTypes)
         .catch((e) =>
           setError(
             e instanceof Error ? e.message : "Không thể tải loại thiết bị.",
@@ -439,17 +371,26 @@ export default function WarehouseDetailPage() {
   }, [canCatalog]);
   useEffect(() => {
     setDeviceFilters({ q: "", status: "", deviceTypeId: "", page: 1 });
-    setPartFilters({ q: "", status: "", componentTypeId: "", page: 1 });
     setHistoryFilters({
       q: "",
       type: "",
       from: "",
       to: "",
-      partId: "",
-      partLabel: "",
       page: 1,
     });
   }, [id]);
+  useEffect(() => {
+    const refreshOnFocus = () => setVersion((current) => current + 1);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") refreshOnFocus();
+    };
+    window.addEventListener("focus", refreshOnFocus);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.removeEventListener("focus", refreshOnFocus);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, []);
   async function openOperation(transaction: Transaction) {
     if (!transaction.document?.id) return;
     setOpening(true);
@@ -465,21 +406,6 @@ export default function WarehouseDetailPage() {
       setOpening(false);
     }
   }
-  function partHistory(item: Part) {
-    setActiveTab("history");
-    setHistoryFilters({
-      q: "",
-      type: "",
-      from: "",
-      to: "",
-      partId: item.partId,
-      partLabel:
-        [item.part?.code, item.part?.name].filter(Boolean).join(" · ") ||
-        item.partId,
-      page: 1,
-    });
-    historyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
   const stats = [
     { label: "Tổng thiết bị", value: summary?.devices.total, icon: Laptop },
     {
@@ -493,11 +419,15 @@ export default function WarehouseDetailPage() {
       value: summary?.devices.lent,
       icon: PackageCheck,
     },
-    { label: "Tổng loại linh kiện", value: summary?.parts.types, icon: Boxes },
     {
-      label: "Sắp hết / Hết hàng",
-      value: summary ? summary.parts.low + summary.parts.out : undefined,
-      icon: History,
+      label: "Dang sua chua",
+      value: summary?.devices.repairing,
+      icon: Wrench,
+    },
+    {
+      label: "Dang bao tri",
+      value: summary?.devices.maintenance,
+      icon: RefreshCw,
     },
   ];
   const tableState = (
@@ -538,7 +468,7 @@ export default function WarehouseDetailPage() {
               (loadingSummary ? "Đang tải kho…" : "Thông tin kho")}
           </h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Quản lý tồn kho, thiết bị, linh kiện và lịch sử giao dịch.
+            Quản lý thiết bị và lịch sử giao dịch trong kho.
           </p>
         </div>
         <Button
@@ -608,44 +538,9 @@ export default function WarehouseDetailPage() {
             <p className="mt-1 text-3xl font-semibold tabular-nums">
               {value === undefined ? "—" : number(value)}
             </p>
-            {label === "Sắp hết / Hết hàng" && summary && (
-              <p className="mt-1 text-xs text-muted-foreground">
-                {summary.parts.low} sắp hết · {summary.parts.out} hết hàng
-              </p>
-            )}
           </div>
         ))}
       </div>
-      {summary &&
-        (summary.parts.missingParts > 0 ||
-          summary.parts.negativeBalances > 0) && (
-          <p
-            role="alert"
-            className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800"
-          >
-            Cần kiểm tra dữ liệu: {summary.parts.missingParts} số dư thiếu liên
-            kết linh kiện; {summary.parts.negativeBalances} số dư âm.
-          </p>
-        )}
-      {summary && summary.parts.low > 0 && (
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab("parts");
-            setPartFilters((current) => ({
-              ...current,
-              status: "LOW",
-              page: 1,
-            }));
-          }}
-          className="w-full rounded-xl border border-amber-200 bg-amber-50 p-4 text-left text-amber-900 hover:bg-amber-100"
-        >
-          <span className="font-semibold">Cảnh báo tồn kho</span>
-          <span className="ml-2 text-sm">
-            {number(summary.parts.low)} linh kiện sắp hết. Xem danh sách
-          </span>
-        </button>
-      )}
       <nav
         className="flex gap-2 overflow-x-auto border-b"
         aria-label="Nội dung kho"
@@ -653,7 +548,6 @@ export default function WarehouseDetailPage() {
         {(
           [
             ["devices", "Thiết bị"],
-            ["parts", "Linh kiện"],
             ["history", "Lịch sử giao dịch"],
           ] as const
         ).map(([value, label]) => (
@@ -786,7 +680,7 @@ export default function WarehouseDetailPage() {
                         <UsageBadge status={item.usageStatus} />
                       </td>
                       <td className="p-3">
-                        {["IN_USE", "LENT"].includes(item.usageStatus)
+                        {["IN_USE", "LENT", "DANG_SU_DUNG", "DANG_CHO_MUON"].includes(item.usageStatus)
                           ? (item.keeper?.displayName ??
                             "Chưa có thông tin người giữ")
                           : "—"}
@@ -813,145 +707,6 @@ export default function WarehouseDetailPage() {
               page={deviceFilters.page}
               loading={devices.loading}
               onPage={(page) => setDeviceFilters({ ...deviceFilters, page })}
-            />
-          </>
-        )}
-      </section>
-      <section
-        data-section="parts"
-        className={`${activeTab === "parts" ? "space-y-4" : "hidden"} rounded-xl bg-card p-5 shadow-sm ring-1 ring-border/50`}
-      >
-        <div>
-          <h2 className="text-xl font-semibold">Tồn linh kiện</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {summary
-              ? `${number(summary.parts.types)} loại linh kiện`
-              : "Số dư linh kiện hiện tại"}
-          </p>
-        </div>
-        <div className="grid gap-3 md:grid-cols-[2fr_1fr_1fr]">
-          <Input
-            label="Tìm linh kiện"
-            placeholder="Tìm mã, tên hoặc model..."
-            value={partFilters.q}
-            onChange={(e) =>
-              setPartFilters({ ...partFilters, q: e.target.value, page: 1 })
-            }
-          />
-          <Select
-            label="Loại linh kiện"
-            placeholder="Tất cả loại"
-            options={componentTypes}
-            value={partFilters.componentTypeId}
-            onChange={(e) =>
-              setPartFilters({
-                ...partFilters,
-                componentTypeId: e.target.value,
-                page: 1,
-              })
-            }
-          />
-          <Select
-            label="Trạng thái tồn"
-            placeholder="Tất cả trạng thái tồn"
-            options={stockOptions}
-            value={partFilters.status}
-            onChange={(e) =>
-              setPartFilters({
-                ...partFilters,
-                status: e.target.value,
-                page: 1,
-              })
-            }
-          />
-        </div>
-        {!canParts ? (
-          <p className="text-sm text-muted-foreground">
-            Bạn chưa có quyền xem linh kiện.
-          </p>
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[900px] text-left text-sm">
-                <thead className="bg-muted/50">
-                  <tr>
-                    {[
-                      "Mã linh kiện",
-                      "Tên linh kiện",
-                      "Nhóm / Loại",
-                      "Model linh kiện",
-                      "Đơn vị tính",
-                      "Tồn hiện tại",
-                      "Tồn tối thiểu",
-                      "Trạng thái tồn",
-                      "Thao tác",
-                    ].map((label) => (
-                      <th key={label} className="p-3 font-medium">
-                        {label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {tableState(parts, 9)}
-                  {parts.data.map((item) => (
-                    <tr
-                      key={item._id}
-                      className="border-b border-border/50 last:border-0 hover:bg-muted/20"
-                    >
-                      <td className="p-3 font-medium">
-                        {item.part?.code ?? "Thiếu liên kết"}
-                      </td>
-                      <td className="p-3">
-                        {item.part?.name ??
-                          `Không tìm thấy linh kiện ${item.partId}`}
-                        {item.part?.isActive === false && (
-                          <p className="text-xs text-muted-foreground">
-                            Đã ngừng sử dụng
-                          </p>
-                        )}
-                      </td>
-                      <td className="p-3">{item.componentType?.name ?? "—"}</td>
-                      <td className="p-3">
-                        {[item.model?.manufacturer, item.model?.name]
-                          .filter(Boolean)
-                          .join(" · ") || "—"}
-                      </td>
-                      <td className="p-3">
-                        {unitLabel(item.unit?.name ?? item.unit?.code)}
-                      </td>
-                      <td className="p-3 font-semibold tabular-nums">
-                        {number(item.quantity)}
-                      </td>
-                      <td className="p-3 tabular-nums">
-                        {item.part?.minQty === undefined
-                          ? "—"
-                          : number(item.part.minQty)}
-                      </td>
-                      <td className="p-3">
-                        <StockBadge status={item.stockStatus} />
-                      </td>
-                      <td className="whitespace-nowrap p-3">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={!canHistory}
-                          title="Lọc lịch sử của linh kiện này"
-                          onClick={() => partHistory(item)}
-                        >
-                          <History /> Xem lịch sử
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <Pager
-              meta={parts.meta}
-              page={partFilters.page}
-              loading={parts.loading}
-              onPage={(page) => setPartFilters({ ...partFilters, page })}
             />
           </>
         )}
@@ -1020,28 +775,9 @@ export default function WarehouseDetailPage() {
             }
           />
         </div>
-        {historyFilters.partId && (
-          <div className="flex flex-wrap items-center gap-2 rounded bg-primary/5 p-3 text-sm">
-            <span>Linh kiện: {historyFilters.partLabel}</span>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() =>
-                setHistoryFilters({
-                  ...historyFilters,
-                  partId: "",
-                  partLabel: "",
-                  page: 1,
-                })
-              }
-            >
-              Bỏ lọc linh kiện
-            </Button>
-          </div>
-        )}
         {!canHistory ? (
           <p className="text-sm text-muted-foreground">
-            Cần quyền xem thiết bị, linh kiện, phiếu nhập và nghiệp vụ để xem
+            Cần quyền xem thiết bị, phiếu nhập và nghiệp vụ để xem
             lịch sử tổng hợp.
           </p>
         ) : (
@@ -1162,14 +898,14 @@ export default function WarehouseDetailPage() {
                       </td>
                       <td className="p-3">{item.actor?.displayName ?? "—"}</td>
                       <td className="whitespace-nowrap p-3">
-                        {item.referenceState === "LINKED" && item.document && (
+                        {item.referenceState === "LINKED" &&
+                          item.document &&
+                          item.document.kind !== "RECEIPT" && (
                           <TransactionDetailButton
                             title={`Xem chi tiết ${item.document.code ?? "chứng từ"}`}
                             disabled={opening}
                             onClick={() => {
-                              if (item.document?.kind === "RECEIPT")
-                                window.location.href = `/nhap-kho/${item.document.id}`;
-                              else void openOperation(item);
+                              void openOperation(item);
                             }}
                           />
                         )}

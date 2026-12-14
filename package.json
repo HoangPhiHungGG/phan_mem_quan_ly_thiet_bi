@@ -10,6 +10,7 @@
     "dev": "concurrently -n api,web -c blue,green \"npm run dev:api\" \"npm run dev:web\"",
     "dev:api": "npm run start:dev --workspace=@pmqltb/api",
     "dev:web": "npm run dev --workspace=@pmqltb/web",
+    "start:lan": "node scripts/start-server.cjs",
     "build": "npm run build --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "lint:fix": "npm run lint:fix --workspaces --if-present",

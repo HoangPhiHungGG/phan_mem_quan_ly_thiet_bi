@@ -264,20 +264,6 @@ export function InventoryCountPage() {
       `Đã kiểm ${item.assetCode}.`,
     );
   }
-  async function checkPart(e: FormEvent<HTMLFormElement>, item: PartItem) {
-    e.preventDefault();
-    if (!detail) return;
-    const f = new FormData(e.currentTarget);
-    await act(
-      `/api/inventory-counts/${detail._id}/parts/${item._id}`,
-      {
-        revision: item.revision,
-        actualQuantity: Number(f.get("actualQuantity")),
-        note: String(f.get("note") ?? ""),
-      },
-      `Đã kiểm ${item.code}.`,
-    );
-  }
   async function resolve(d: Discrepancy) {
     if (!detail) return;
     const cause = window.prompt("Nhập nguyên nhân chênh lệch:")?.trim();
@@ -728,62 +714,6 @@ export function InventoryCountPage() {
                   ))}
                 </div>
               )}
-            </section>
-            <section>
-              <h3 className="mb-2 font-semibold">Linh kiện</h3>
-              <div className="space-y-2">
-                {detail.partItems.map((i) => (
-                  <form
-                    onSubmit={(e) => void checkPart(e, i)}
-                    key={i._id}
-                    className="grid gap-2 rounded-lg border p-3 sm:grid-cols-[2fr_1fr_1fr_1fr_2fr_auto]"
-                  >
-                    <div>
-                      <b>
-                        {i.code} · {i.name}
-                      </b>
-                      <p className="text-xs">
-                        {name(i.warehouseId)} · {i.unit ?? "—"}
-                      </p>
-                    </div>
-                    <Input
-                      label="Tồn hệ thống"
-                      disabled
-                      value={i.expectedQuantity}
-                    />
-                    <Input
-                      name="actualQuantity"
-                      label="Thực tế"
-                      type="number"
-                      min={0}
-                      required
-                      defaultValue={i.actualQuantity ?? i.expectedQuantity}
-                    />
-                    <div className="self-center">
-                      Chênh lệch: <b>{i.difference ?? "—"}</b>
-                      <br />
-                      <Badge
-                        variant={
-                          i.result === "MATCHED"
-                            ? "success"
-                            : i.result
-                              ? "destructive"
-                              : "secondary"
-                        }
-                      >
-                        {i.result ? results[i.result] : "Chưa kiểm"}
-                      </Badge>
-                    </div>
-                    <Input name="note" label="Ghi chú" defaultValue={i.note} />
-                    {detail.status === "IN_PROGRESS" &&
-                      hasPermission("inventory.perform") && (
-                        <Button className="self-end" size="sm">
-                          Lưu
-                        </Button>
-                      )}
-                  </form>
-                ))}
-              </div>
             </section>
             {detail.status === "RECONCILING" && (
               <section>

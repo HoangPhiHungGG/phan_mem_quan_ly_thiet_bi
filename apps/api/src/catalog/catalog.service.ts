@@ -168,7 +168,7 @@ export class CatalogService implements OnModuleInit {
       codeRequired: true,
       searchFields: ["code", "name"],
       nameField: "name",
-      populates: [],
+      populates: [{ path: "departmentId", select: "code name" }],
       references: [
         { model: this.keepers, path: "positionId", label: "người giữ" },
       ],
@@ -385,19 +385,72 @@ export class CatalogService implements OnModuleInit {
     if (type === "keepers" && query.positionId)
       filter.positionId = query.positionId;
     if (type === "keepers" && query.status) filter.status = query.status;
+    if (type === "positions" && query.departmentId) {
+      if (!Types.ObjectId.isValid(query.departmentId))
+        throw new BadRequestException({ code: "DEPARTMENT_REFERENCE_INVALID" });
+      filter.departmentId = new Types.ObjectId(query.departmentId);
+    }
     if (query.q?.trim()) {
       const pattern = new RegExp(this.escapeRegex(query.q.trim()), "i");
       filter.$or = entry.searchFields.map((field) => ({ [field]: pattern }));
     }
+    const itemQuery =
+      type === "positions"
+        ? entry.model
+            .aggregate([
+              { $match: filter },
+              {
+                $addFields: {
+                  __numericCode: {
+                    $convert: {
+                      input: {
+                        $arrayElemAt: [
+                          { $split: [{ $ifNull: ["$code", ""] }, "T"] },
+                          1,
+                        ],
+                      },
+                      to: "long",
+                      onError: -1,
+                      onNull: -1,
+                    },
+                  },
+                },
+              },
+              { $sort: { __numericCode: 1, code: 1, _id: 1 } },
+              { $skip: (page - 1) * limit },
+              { $limit: limit },
+              {
+                $lookup: {
+                  from: "departments",
+                  localField: "departmentId",
+                  foreignField: "_id",
+                  pipeline: [{ $project: { _id: 1, code: 1, name: 1 } }],
+                  as: "__department",
+                },
+              },
+              {
+                $set: {
+                  departmentId: {
+                    $ifNull: [
+                      { $arrayElemAt: ["$__department", 0] },
+                      "$departmentId",
+                    ],
+                  },
+                },
+              },
+              { $unset: ["__numericCode", "__department"] },
+            ])
+            .exec()
+        : entry.model
+            .find(filter)
+            .populate(entry.populates)
+            .sort({ [entry.nameField]: 1 })
+            .skip((page - 1) * limit)
+            .limit(limit)
+            .lean()
+            .exec();
     const [items, total] = await Promise.all([
-      entry.model
-        .find(filter)
-        .populate(entry.populates)
-        .sort({ [entry.nameField]: 1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .lean()
-        .exec(),
+      itemQuery,
       entry.model.countDocuments(filter).exec(),
     ]);
     return {
@@ -422,7 +475,7 @@ export class CatalogService implements OnModuleInit {
   async create(type: string, input: CreateCatalogDto, actor: CurrentActor) {
     const entry = this.entry(type);
     const name = input.name.trim();
-    const doc: Record<string, unknown> = { isActive: true };
+    const doc: Record<string, unknown> = { isActive: input.isActive ?? true };
     if (entry.modelEntityType) doc.entityType = entry.modelEntityType;
     const nameField = type === "keepers" ? "displayName" : "name";
     if (
@@ -458,17 +511,63 @@ export class CatalogService implements OnModuleInit {
         );
         doc.positionId = input.positionId;
       }
+      // Validate position-department consistency for keeper creation
+      if (doc.positionId && !doc.departmentId)
+        throw new BadRequestException({ code: "DEPARTMENT_REQUIRED" });
+      if (doc.positionId && doc.departmentId) {
+        const position = await this.positions.findById(doc.positionId).exec();
+        if (!position || position.departmentId?.toString() !== doc.departmentId.toString()) {
+          throw new BadRequestException({
+            code: "POSITION_DEPARTMENT_MISMATCH",
+            message: "Chức vụ không thuộc phòng ban của nhân viên",
+          });
+        }
+      }
     } else {
       doc.name = name;
     }
     if (input.description?.trim()) doc.description = input.description.trim();
-    if (input.code?.trim()) doc.code = input.code.trim().toUpperCase();
+    if (type !== "positions" && input.code?.trim())
+      doc.code = input.code.trim().toUpperCase();
     else if (entry.codeRequired) {
-      doc.code = await this.displayCodes.nextCode(
-        this.displayCodeEntity(type as CatalogType),
-        name,
-        async (code) => Boolean(await entry.model.exists({ code })),
-      );
+      if (type === "positions") {
+        const highest = await this.positions
+          .aggregate([
+            { $match: { code: /^T[0-9]+$/i } },
+            {
+              $project: {
+                sequence: {
+                  $convert: {
+                      input: {
+                        $arrayElemAt: [
+                          { $split: [{ $toUpper: "$code" }, "T"] },
+                          1,
+                        ],
+                      },
+                    to: "long",
+                    onError: 0,
+                    onNull: 0,
+                  },
+                },
+              },
+            },
+            { $group: { _id: null, sequence: { $max: "$sequence" } } },
+          ])
+          .exec();
+        doc.code = await this.displayCodes.nextCode(
+          "POSITION",
+          "T",
+          async (code) => Boolean(await this.positions.exists({ code })),
+          "T",
+          Number(highest[0]?.sequence ?? 0),
+        );
+      } else {
+        doc.code = await this.displayCodes.nextCode(
+          this.displayCodeEntity(type as CatalogType),
+          name,
+          async (code) => Boolean(await entry.model.exists({ code })),
+        );
+      }
     }
 
     switch (type) {
@@ -547,6 +646,13 @@ export class CatalogService implements OnModuleInit {
         }
         break;
       }
+      case "positions": {
+        if (!input.departmentId)
+          throw new BadRequestException({ code: "DEPARTMENT_REQUIRED" });
+        await this.assertRef(this.departments, input.departmentId, "DEPARTMENT_REFERENCE_INVALID");
+        doc.departmentId = new Types.ObjectId(input.departmentId);
+        break;
+      }
       case "warehouses": {
         if (input.departmentId) {
           await this.assertRef(
@@ -601,7 +707,11 @@ export class CatalogService implements OnModuleInit {
     if (!Types.ObjectId.isValid(id))
       throw new NotFoundException({ code: "RESOURCE_NOT_FOUND" });
     const update: Record<string, unknown> = {};
-    if (input.code?.trim()) update.code = input.code.trim().toUpperCase();
+    if (type === "positions" && input.code !== undefined)
+      throw new BadRequestException({ code: "POSITION_CODE_IMMUTABLE" });
+    if (input.isActive !== undefined) update.isActive = input.isActive;
+    if (type !== "positions" && input.code?.trim())
+      update.code = input.code.trim().toUpperCase();
     if (input.description !== undefined)
       update.description = input.description.trim();
     if (input.name !== undefined) {
@@ -654,11 +764,47 @@ export class CatalogService implements OnModuleInit {
           update.positionId = input.positionId;
         } else update.positionId = undefined;
       }
+      // Validate position-department consistency
+      if (update.positionId && update.departmentId) {
+        const position = await this.positions.findById(update.positionId).exec();
+        if (!position || position.departmentId?.toString() !== update.departmentId.toString()) {
+          throw new BadRequestException({
+            code: "POSITION_DEPARTMENT_MISMATCH",
+            message: "Chức vụ không thuộc phòng ban của nhân viên",
+          });
+        }
+      } else if (update.positionId && !update.departmentId) {
+        // Get existing department if not being updated
+        const keeper = await this.keepers.findById(id).exec();
+        if (keeper?.departmentId) {
+          const position = await this.positions.findById(update.positionId).exec();
+          if (!position || position.departmentId?.toString() !== keeper.departmentId.toString()) {
+            throw new BadRequestException({
+              code: "POSITION_DEPARTMENT_MISMATCH",
+              message: "Chức vụ không thuộc phòng ban của nhân viên",
+            });
+          }
+        }
+      }
+      if (input.departmentId !== undefined && update.departmentId && !update.positionId) {
+        const keeper = await this.keepers.findById(id).exec();
+        if (keeper?.positionId) {
+          const position = await this.positions.findById(keeper.positionId).exec();
+          if (!position || position.departmentId?.toString() !== update.departmentId.toString())
+            update.positionId = undefined;
+        }
+      }
     }
     if (type === "suppliers") {
       if (input.email !== undefined)
         update.email = input.email.trim().toLowerCase();
       if (input.address !== undefined) update.address = input.address.trim();
+    }
+    if (type === "positions" && input.departmentId !== undefined) {
+      if (!input.departmentId)
+        throw new BadRequestException({ code: "DEPARTMENT_REQUIRED" });
+      await this.assertRef(this.departments, input.departmentId, "DEPARTMENT_REFERENCE_INVALID");
+      update.departmentId = new Types.ObjectId(input.departmentId);
     }
     switch (type) {
       case "locations": {

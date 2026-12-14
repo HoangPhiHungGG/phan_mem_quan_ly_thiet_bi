@@ -139,13 +139,13 @@ export class WarehouseViewService {
         available: number;
         inUse: number;
         lent: number;
+        repairing: number;
+        maintenance: number;
       }>([
         {
           $match: {
             warehouseId: warehouse._id,
             isActive: true,
-            usageStatus: "IN_STOCK",
-            keeperId: null,
           },
         },
         {
@@ -157,7 +157,7 @@ export class WarehouseViewService {
                 $cond: [
                   {
                     $and: [
-                      { $eq: ["$usageStatus", "IN_STOCK"] },
+                      { $in: ["$usageStatus", ["CHUA_SU_DUNG", "IN_STOCK"]] },
                       { $ne: ["$techCondition", "BROKEN"] },
                       { $eq: [{ $ifNull: ["$keeperId", null] }, null] },
                     ],
@@ -168,10 +168,36 @@ export class WarehouseViewService {
               },
             },
             inUse: {
-              $sum: { $cond: [{ $eq: ["$usageStatus", "IN_USE"] }, 1, 0] },
+              $sum: {
+                $cond: [
+                  { $in: ["$usageStatus", ["DANG_SU_DUNG", "IN_USE"]] },
+                  1,
+                  0,
+                ],
+              },
             },
             lent: {
-              $sum: { $cond: [{ $eq: ["$usageStatus", "LENT"] }, 1, 0] },
+              $sum: {
+                $cond: [
+                  { $in: ["$usageStatus", ["DANG_CHO_MUON", "LENT"]] },
+                  1,
+                  0,
+                ],
+              },
+            },
+            repairing: {
+              $sum: {
+                $cond: [
+                  { $in: ["$usageStatus", ["DANG_SUA_CHUA", "REPAIRING"]] },
+                  1,
+                  0,
+                ],
+              },
+            },
+            maintenance: {
+              $sum: {
+                $cond: [{ $eq: ["$usageStatus", "DANG_BAO_TRI"] }, 1, 0],
+              },
             },
           },
         },
@@ -236,6 +262,8 @@ export class WarehouseViewService {
           available: 0,
           inUse: 0,
           lent: 0,
+          repairing: 0,
+          maintenance: 0,
         },
         parts: partCounts[0] ?? {
           types: 0,
@@ -253,17 +281,28 @@ export class WarehouseViewService {
     const filter: Record<string, unknown> = {
       warehouseId: warehouse._id,
       isActive: true,
-      usageStatus: "IN_STOCK",
-      keeperId: null,
     };
     if (query.status === "AVAILABLE")
       Object.assign(filter, {
-        usageStatus: "IN_STOCK",
+        usageStatus: { $in: ["CHUA_SU_DUNG", "IN_STOCK"] },
         techCondition: { $ne: "BROKEN" },
         keeperId: null,
       });
-    else if (query.status && query.status !== "IN_STOCK")
-      filter.usageStatus = "__NO_PHYSICAL_MATCH__";
+    else if (query.status && query.status !== "ALL") {
+      const statusAliases: Record<string, string[]> = {
+        IN_STOCK: ["IN_STOCK", "CHUA_SU_DUNG"],
+        CHUA_SU_DUNG: ["IN_STOCK", "CHUA_SU_DUNG"],
+        IN_USE: ["IN_USE", "DANG_SU_DUNG"],
+        DANG_SU_DUNG: ["IN_USE", "DANG_SU_DUNG"],
+        LENT: ["LENT", "DANG_CHO_MUON"],
+        DANG_CHO_MUON: ["LENT", "DANG_CHO_MUON"],
+        REPAIRING: ["REPAIRING", "DANG_SUA_CHUA"],
+        DANG_SUA_CHUA: ["REPAIRING", "DANG_SUA_CHUA"],
+      };
+      filter.usageStatus = {
+        $in: statusAliases[query.status] ?? [query.status],
+      };
+    }
     if (query.techCondition) filter.techCondition = query.techCondition;
     if (query.deviceTypeId)
       filter.deviceTypeId = this.objectId(query.deviceTypeId);
@@ -302,7 +341,7 @@ export class WarehouseViewService {
         serial: 1,
         techCondition: 1,
         usageStatus: 1,
-        name: "$model.name",
+        name: { $ifNull: ["$name", "$model.name"] },
         "model.name": 1,
         "model.code": 1,
         "model.manufacturer": 1,

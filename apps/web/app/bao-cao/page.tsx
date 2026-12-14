@@ -11,10 +11,10 @@ import {
   ClipboardCheck,
   Download,
   FileText,
-  Package,
   Printer,
   RefreshCw,
   Repeat,
+  RotateCcw,
   Send,
   Trash2,
   Undo2,
@@ -22,15 +22,40 @@ import {
   Warehouse,
   Wrench,
 } from "lucide-react";
-import { apiFetch } from "@/lib/api";
+import {
+  DepartmentBarsChart,
+  DeviceGroupsChart,
+  type GroupDistItem,
+} from "@/components/dashboard/charts";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/empty-state";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { EmptyState, ErrorState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
+import { Pagination as SharedPagination } from "@/components/ui/pagination";
+import { TableSkeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useToast } from "@/components/ui/toast";
+import { apiFetch } from "@/lib/api";
+import { USAGE_STATUS_LABELS } from "@/lib/catalogs";
 import { cn } from "@/lib/utils";
 
 type ReportKey =
   | "assets"
-  | "parts"
   | "inventory"
   | "receipts"
   | "issues"
@@ -44,12 +69,14 @@ type ReportKey =
   | "employees"
   | "departments"
   | "summary";
+
 type Column = {
   key: string;
   label: string;
   type?: "date" | "number" | "money" | "status";
   detail?: string;
 };
+
 type ReportResult = {
   data: {
     type: ReportKey;
@@ -66,12 +93,14 @@ type ReportResult = {
     truncated?: boolean;
   };
 };
+
 type Option = {
   _id: string;
   name?: string;
   displayName?: string;
   code?: string;
 };
+
 type Filters = {
   from: string;
   to: string;
@@ -111,13 +140,6 @@ const REPORTS: {
       "status",
       "search",
     ],
-  },
-  {
-    key: "parts",
-    label: "Tồn linh kiện",
-    group: "Tài sản",
-    icon: Package,
-    filters: ["warehouse", "search"],
   },
   {
     key: "inventory",
@@ -219,7 +241,7 @@ const REPORTS: {
   },
   {
     key: "departments",
-    label: "Tài sản theo bộ phận",
+    label: "Tài sản theo phòng ban",
     group: "Nhân sự",
     icon: Building2,
     filters: ["department", "search"],
@@ -232,6 +254,7 @@ const REPORTS: {
     filters: ["date"],
   },
 ];
+
 const initial: Filters = {
   from: "",
   to: "",
@@ -246,7 +269,9 @@ const initial: Filters = {
   status: "",
   q: "",
 };
+
 const STATUS: Record<string, string> = {
+  ...USAGE_STATUS_LABELS,
   DRAFT: "Nháp",
   PENDING: "Chờ xử lý",
   ACTIVE: "Đang hoạt động",
@@ -254,17 +279,11 @@ const STATUS: Record<string, string> = {
   CANCELLED: "Đã hủy",
   RETURNED: "Đã trả",
   PARTIALLY_RETURNED: "Trả một phần",
-  IN_STOCK: "Trong kho",
-  IN_USE: "Đang sử dụng",
-  LENT: "Đang mượn",
   IN_TRANSIT: "Đang điều chuyển",
-  REPAIRING: "Đang sửa chữa",
-  DISPOSED: "Đã thanh lý",
   GOOD: "Tốt",
-  DEGRADED: "Xuống cấp",
+  DEGRADED: "Suy giảm",
   BROKEN: "Hỏng",
   DEVICE: "Thiết bị",
-  PART: "Linh kiện",
   AVAILABLE: "Còn hàng",
   LOW: "Sắp hết",
   OUT: "Hết hàng",
@@ -278,6 +297,7 @@ const STATUS: Record<string, string> = {
   TRANSFER: "Điều chuyển",
   OTHER: "Khác",
 };
+
 const nf = new Intl.NumberFormat("vi-VN");
 const money = new Intl.NumberFormat("vi-VN", {
   style: "currency",
@@ -286,6 +306,7 @@ const money = new Intl.NumberFormat("vi-VN", {
 });
 const fd = (v: unknown) =>
   v ? new Date(String(v)).toLocaleDateString("vi-VN") : "—";
+
 const format = (v: unknown, c: Column) =>
   v === null || v === undefined || v === ""
     ? "—"
@@ -298,6 +319,7 @@ const format = (v: unknown, c: Column) =>
           : c.type === "status"
             ? (STATUS[String(v)] ?? String(v))
             : String(v);
+
 const escapeHtml = (value: string) =>
   value.replace(
     /[&<>"']/g,
@@ -308,6 +330,7 @@ const escapeHtml = (value: string) =>
   );
 
 export default function ReportsPage() {
+  const toast = useToast();
   const [selected, setSelected] = useState<ReportKey>("assets");
   const [draft, setDraft] = useState(initial);
   const [filters, setFilters] = useState(initial);
@@ -318,13 +341,19 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState("");
+
+  const [chartGroups, setChartGroups] = useState<GroupDistItem[]>([]);
+  const [chartDepts, setChartDepts] = useState<GroupDistItem[]>([]);
+
   const [warehouses, setWarehouses] = useState<Option[]>([]);
   const [departments, setDepartments] = useState<Option[]>([]);
   const [employees, setEmployees] = useState<Option[]>([]);
   const [deviceTypes, setDeviceTypes] = useState<Option[]>([]);
   const [models, setModels] = useState<Option[]>([]);
   const [suppliers, setSuppliers] = useState<Option[]>([]);
+
   const config = REPORTS.find((r) => r.key === selected)!;
+
   const query = useMemo(() => {
     const p = new URLSearchParams({
       page: String(page),
@@ -334,6 +363,7 @@ export default function ReportsPage() {
     Object.entries(filters).forEach(([k, v]) => v && p.set(k, v));
     return p.toString();
   }, [filters, page, limit, sort]);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -347,10 +377,24 @@ export default function ReportsPage() {
       setLoading(false);
     }
   }, [selected, query]);
+
   useEffect(() => {
     void load();
   }, [load]);
+
   useEffect(() => {
+    apiFetch<{
+      data: {
+        deviceGroups?: GroupDistItem[];
+        departments?: GroupDistItem[];
+      };
+    }>("/api/dashboard/summary")
+      .then((res) => {
+        setChartGroups(res.data.deviceGroups ?? []);
+        setChartDepts(res.data.departments ?? []);
+      })
+      .catch(() => undefined);
+
     Promise.allSettled([
       apiFetch<{ data: Option[] }>("/api/catalog/warehouses?limit=100"),
       apiFetch<{ data: Option[] }>("/api/catalog/departments?limit=100"),
@@ -367,6 +411,7 @@ export default function ReportsPage() {
       if (s.status === "fulfilled") setSuppliers(s.value.data);
     });
   }, []);
+
   const choose = (key: ReportKey) => {
     setSelected(key);
     setPage(1);
@@ -374,15 +419,18 @@ export default function ReportsPage() {
     setFilters(initial);
     setSort("date:desc");
   };
+
   const apply = () => {
     setPage(1);
     setFilters(draft);
   };
+
   const reset = () => {
     setDraft(initial);
     setFilters(initial);
     setPage(1);
   };
+
   const exportRows = async (formatName: "xlsx" | "pdf" | "print") => {
     setExporting(formatName);
     try {
@@ -406,86 +454,147 @@ export default function ReportsPage() {
           wb,
           `BaoCao_${selected}_${new Date().toISOString().slice(0, 10).replaceAll("-", "")}.xlsx`,
         );
-      } else printReport(all, formatName === "pdf");
+        toast.success("Xuất báo cáo Excel thành công");
+      } else {
+        printReport(all, formatName === "pdf");
+      }
     } catch {
-      setError("Không thể xuất dữ liệu báo cáo.");
+      toast.error("Không thể xuất dữ liệu báo cáo.");
     } finally {
       setExporting("");
     }
   };
+
   return (
     <div className="space-y-5 print:space-y-3">
       <PageHeader
-        title="Báo cáo"
-        description="Tổng hợp, phân tích và xuất dữ liệu quản lý tài sản."
+        title="Báo cáo & Thống kê"
+        description="Phân tích số liệu thiết bị IT, vòng đời tài sản và xuất báo cáo chuẩn doanh nghiệp"
       />
-      <section className="space-y-4 print:hidden">
-        {[...new Set(REPORTS.map((r) => r.group))].map((group) => (
-          <div key={group}>
-            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              {group}
-            </p>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-              {REPORTS.filter((r) => r.group === group).map((r) => (
-                <button
-                  key={r.key}
-                  onClick={() => choose(r.key)}
-                  className={cn(
-                    "flex items-center gap-3 rounded-lg border bg-card p-3 text-left shadow-sm transition hover:border-secondary",
-                    selected === r.key &&
-                      "border-secondary bg-secondary/5 ring-1 ring-secondary",
-                  )}
-                >
-                  <span className="rounded-md bg-muted p-2">
-                    <r.icon className="h-4 w-4" />
-                  </span>
-                  <span className="text-sm font-medium">{r.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        ))}
-      </section>
-      <section className="rounded-xl border bg-card shadow-sm">
-        <div className="border-b p-4 sm:p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold">{config.label}</h2>
-              <p className="text-xs text-muted-foreground">
-                Dữ liệu nghiệp vụ theo bộ lọc đã chọn
+
+      {/* Biểu đồ tổng quan */}
+      {(chartGroups.length > 0 || chartDepts.length > 0) && (
+        <div className="grid gap-5 xl:grid-cols-12 print:hidden">
+          {chartGroups.length > 0 && (
+            <Card className="xl:col-span-7">
+              <CardHeader>
+                <div>
+                  <CardTitle>Phân bổ theo 7 nhóm thiết bị</CardTitle>
+                  <CardDescription>
+                    Dữ liệu thực tế toàn hệ thống
+                  </CardDescription>
+                </div>
+              </CardHeader>
+              <CardContent>
+                <DeviceGroupsChart rows={chartGroups} />
+              </CardContent>
+            </Card>
+          )}
+          {chartDepts.length > 0 && (
+            <Card className="xl:col-span-5">
+              <CardHeader>
+                <div>
+                  <CardTitle>Phân bổ theo phòng ban</CardTitle>
+                  <CardDescription>
+                    Top phòng ban đang sử dụng nhiều thiết bị nhất
+                  </CardDescription>
+                </div>
+              </CardHeader>
+              <CardContent>
+                <DepartmentBarsChart rows={chartDepts} />
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
+
+      {/* Chọn loại báo cáo */}
+      <Card className="print:hidden">
+        <CardContent className="space-y-4 p-4 sm:p-5">
+          {[...new Set(REPORTS.map((r) => r.group))].map((group) => (
+            <div key={group}>
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                {group}
               </p>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+                {REPORTS.filter((r) => r.group === group).map((r) => {
+                  const active = selected === r.key;
+                  return (
+                    <button
+                      type="button"
+                      key={r.key}
+                      onClick={() => choose(r.key)}
+                      className={cn(
+                        "flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors",
+                        active
+                          ? "border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]"
+                          : "border-[#E2E8F0] bg-white text-[#1E293B] hover:bg-slate-50",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg",
+                          active
+                            ? "bg-[#2563EB] text-white"
+                            : "bg-slate-100 text-[#64748B]",
+                        )}
+                      >
+                        <r.icon className="h-4 w-4" />
+                      </span>
+                      <span className="text-xs font-semibold">{r.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2 print:hidden">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!!exporting}
-                onClick={() => void exportRows("xlsx")}
-              >
-                <Download className="mr-1.5 h-4 w-4" />
-                Xuất Excel
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!!exporting}
-                onClick={() => void exportRows("pdf")}
-              >
-                <FileText className="mr-1.5 h-4 w-4" />
-                Xuất PDF
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!!exporting}
-                onClick={() => void exportRows("print")}
-              >
-                <Printer className="mr-1.5 h-4 w-4" />
-                In
-              </Button>
-            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      {/* Bảng báo cáo & bộ lọc */}
+      <Card>
+        <CardHeader className="flex-wrap">
+          <div>
+            <CardTitle className="text-base">{config.label}</CardTitle>
+            <CardDescription>
+              Dữ liệu nghiệp vụ theo khoảng thời gian và bộ lọc đã chọn
+            </CardDescription>
           </div>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 print:hidden">
+          <div className="flex flex-wrap gap-2 print:hidden">
+            <Button
+              variant="outline"
+              size="sm"
+              loading={exporting === "xlsx"}
+              disabled={Boolean(exporting)}
+              onClick={() => void exportRows("xlsx")}
+            >
+              <Download className="h-4 w-4" />
+              Xuất Excel
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              loading={exporting === "pdf"}
+              disabled={Boolean(exporting)}
+              onClick={() => void exportRows("pdf")}
+            >
+              <FileText className="h-4 w-4" />
+              Xuất PDF
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={Boolean(exporting)}
+              onClick={() => void exportRows("print")}
+            >
+              <Printer className="h-4 w-4" />
+              In báo cáo
+            </Button>
+          </div>
+        </CardHeader>
+
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 rounded-xl border border-[#E2E8F0] bg-slate-50/50 p-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 print:hidden">
             {config.filters.includes("date") && (
               <>
                 <Field label="Từ ngày">
@@ -507,31 +616,31 @@ export default function ReportsPage() {
               </>
             )}
             {config.filters.includes("warehouse") && (
-              <Select
+              <SelectField
                 label="Kho"
                 value={draft.warehouseId}
                 options={warehouses}
                 onChange={(v) => setDraft({ ...draft, warehouseId: v })}
               />
-            )}{" "}
+            )}
             {config.filters.includes("department") && (
-              <Select
-                label="Bộ phận"
+              <SelectField
+                label="Phòng ban"
                 value={draft.departmentId}
                 options={departments}
                 onChange={(v) => setDraft({ ...draft, departmentId: v })}
               />
-            )}{" "}
+            )}
             {config.filters.includes("employee") && (
-              <Select
+              <SelectField
                 label="Nhân viên"
                 value={draft.employeeId}
                 options={employees}
                 onChange={(v) => setDraft({ ...draft, employeeId: v })}
               />
-            )}{" "}
+            )}
             {config.filters.includes("deviceType") && (
-              <Select
+              <SelectField
                 label="Loại thiết bị"
                 value={draft.deviceTypeId}
                 options={deviceTypes}
@@ -539,7 +648,7 @@ export default function ReportsPage() {
               />
             )}
             {config.filters.includes("model") && (
-              <Select
+              <SelectField
                 label="Model"
                 value={draft.modelId}
                 options={models}
@@ -547,7 +656,7 @@ export default function ReportsPage() {
               />
             )}
             {config.filters.includes("supplier") && (
-              <Select
+              <SelectField
                 label="Hãng/Nhà cung cấp"
                 value={draft.supplierId}
                 options={suppliers}
@@ -564,7 +673,7 @@ export default function ReportsPage() {
                 >
                   <option value="">Tất cả</option>
                   <option value="GOOD">Tốt</option>
-                  <option value="DEGRADED">Xuống cấp</option>
+                  <option value="DEGRADED">Suy giảm</option>
                   <option value="BROKEN">Hỏng</option>
                 </select>
               </Field>
@@ -579,7 +688,6 @@ export default function ReportsPage() {
                 >
                   <option value="">Tất cả</option>
                   <option value="DEVICE">Thiết bị</option>
-                  <option value="PART">Linh kiện</option>
                 </select>
               </Field>
             )}
@@ -601,7 +709,7 @@ export default function ReportsPage() {
                     ))}
                 </select>
               </Field>
-            )}{" "}
+            )}
             {config.filters.includes("search") && (
               <Field label="Tìm kiếm">
                 <input
@@ -611,113 +719,115 @@ export default function ReportsPage() {
                 />
               </Field>
             )}
+            <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4 xl:col-span-6">
+              <Button size="sm" onClick={apply}>
+                Áp dụng bộ lọc
+              </Button>
+              <Button size="sm" variant="outline" onClick={reset}>
+                <RotateCcw className="h-3.5 w-3.5" />
+                Đặt lại
+              </Button>
+            </div>
           </div>
-          <div className="mt-3 flex gap-2 print:hidden">
-            <Button size="sm" onClick={apply}>
-              Áp dụng
-            </Button>
-            <Button size="sm" variant="outline" onClick={reset}>
-              Đặt lại
-            </Button>
-          </div>
-        </div>
-        {result && (
-          <div className="grid gap-3 border-b bg-muted/20 p-4 sm:grid-cols-3">
-            <Summary label="Tổng bản ghi" value={result.data.summary.records} />
-            <Summary
-              label="Tổng số lượng"
-              value={result.data.summary.quantity}
-            />
-            {result.data.summary.amount > 0 && (
+
+          {result && (
+            <div className="grid gap-3 sm:grid-cols-3">
               <Summary
-                label="Tổng giá trị"
-                value={money.format(result.data.summary.amount)}
+                label="Tổng số bản ghi"
+                value={result.data.summary.records}
               />
-            )}
-          </div>
-        )}
-        {loading ? (
-          <div className="space-y-3 p-5">
-            {Array.from({ length: 7 }).map((_, i) => (
-              <div key={i} className="h-9 animate-pulse rounded bg-muted" />
-            ))}
-          </div>
-        ) : error ? (
-          <EmptyState
-            className="m-5"
-            title="Không thể tải dữ liệu báo cáo."
-            description="Vui lòng kiểm tra kết nối và thử lại."
-            action={{ label: "Thử lại", onClick: () => void load() }}
-          />
-        ) : result?.data.rows.length ? (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-max text-sm">
-                <thead className="bg-muted/50">
-                  <tr>
-                    {result.data.columns.map((c) => (
-                      <th
-                        key={c.key}
-                        className="whitespace-nowrap px-4 py-3 text-left text-xs font-medium text-muted-foreground"
-                      >
-                        <button
-                          className="hover:text-foreground"
-                          onClick={() =>
-                            setSort(
-                              `${c.key}:${sort === `${c.key}:asc` ? "desc" : "asc"}`,
-                            )
-                          }
-                        >
-                          {c.label}
-                        </button>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {result.data.rows.map((row, i) => (
-                    <tr
-                      key={String(row._id ?? row.detailId ?? i)}
-                      className="hover:bg-muted/30"
-                    >
+              <Summary
+                label="Tổng số lượng"
+                value={result.data.summary.quantity}
+              />
+              {result.data.summary.amount > 0 && (
+                <Summary
+                  label="Tổng giá trị"
+                  value={money.format(result.data.summary.amount)}
+                />
+              )}
+            </div>
+          )}
+
+          {loading ? (
+            <TableSkeleton rows={7} cols={6} />
+          ) : error ? (
+            <ErrorState
+              title="Không thể tải dữ liệu báo cáo"
+              description={error}
+              onRetry={() => void load()}
+            />
+          ) : result?.data.rows.length ? (
+            <div className="space-y-3">
+              <TableContainer>
+                <Table className="min-w-max">
+                  <TableHeader>
+                    <tr>
                       {result.data.columns.map((c) => (
-                        <td key={c.key} className="max-w-[320px] px-4 py-3">
-                          {c.detail && row.detailId ? (
-                            <Link
-                              className="font-medium text-secondary hover:underline"
-                              href={`${c.detail}${row.detailId}`}
-                            >
-                              {format(row[c.key], c)}
-                            </Link>
-                          ) : (
-                            format(row[c.key], c)
-                          )}
-                        </td>
+                        <TableHead key={c.key}>
+                          <button
+                            type="button"
+                            className="hover:text-[#1E293B]"
+                            onClick={() =>
+                              setSort(
+                                `${c.key}:${sort === `${c.key}:asc` ? "desc" : "asc"}`,
+                              )
+                            }
+                          >
+                            {c.label}
+                          </button>
+                        </TableHead>
                       ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </TableHeader>
+                  <TableBody>
+                    {result.data.rows.map((row, i) => (
+                      <TableRow key={String(row._id ?? row.detailId ?? i)}>
+                        {result.data.columns.map((c) => (
+                          <TableCell key={c.key} className="max-w-[320px]">
+                            {c.detail && row.detailId ? (
+                              <Link
+                                className="font-semibold text-[#2563EB] hover:underline"
+                                href={`${c.detail}${row.detailId}`}
+                              >
+                                {format(row[c.key], c)}
+                              </Link>
+                            ) : c.type === "status" ? (
+                              <Badge variant="outline">
+                                {format(row[c.key], c)}
+                              </Badge>
+                            ) : (
+                              format(row[c.key], c)
+                            )}
+                          </TableCell>
+                        ))}
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+
+              <SharedPagination
+                page={page}
+                totalPages={result.meta.totalPages}
+                total={result.meta.total}
+                limit={limit}
+                onLimitChange={(v) => {
+                  setLimit(v);
+                  setPage(1);
+                }}
+                onChange={setPage}
+              />
             </div>
-            <Pagination
-              meta={result.meta}
-              page={page}
-              limit={limit}
-              onPage={setPage}
-              onLimit={(v) => {
-                setLimit(v);
-                setPage(1);
-              }}
+          ) : (
+            <EmptyState
+              title="Không có dữ liệu phù hợp"
+              description="Thử thay đổi khoảng thời gian hoặc bộ lọc để xem báo cáo."
+              action={{ label: "Đặt lại bộ lọc", onClick: reset }}
             />
-          </>
-        ) : (
-          <EmptyState
-            className="m-5"
-            title="Không có dữ liệu phù hợp với bộ lọc hiện tại."
-            action={{ label: "Đặt lại bộ lọc", onClick: reset }}
-          />
-        )}
-      </section>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }
@@ -730,15 +840,16 @@ function Field({
   children: React.ReactNode;
 }) {
   return (
-    <label className="space-y-1 text-xs font-medium text-muted-foreground">
-      <span>{label}</span>
-      <div className="[&_input]:h-9 [&_input]:w-full [&_input]:rounded-md [&_input]:border [&_input]:bg-background [&_input]:px-3 [&_select]:h-9 [&_select]:w-full [&_select]:rounded-md [&_select]:border [&_select]:bg-background [&_select]:px-3">
+    <label className="block text-xs font-medium text-[#64748B]">
+      <span className="mb-1.5 block">{label}</span>
+      <div className="[&_input]:h-9 [&_input]:w-full [&_input]:rounded-lg [&_input]:border [&_input]:border-[#E2E8F0] [&_input]:bg-white [&_input]:px-3 [&_input]:text-sm [&_input]:text-[#1E293B] [&_select]:h-9 [&_select]:w-full [&_select]:rounded-lg [&_select]:border [&_select]:border-[#E2E8F0] [&_select]:bg-white [&_select]:px-3 [&_select]:text-sm [&_select]:text-[#1E293B]">
         {children}
       </div>
     </label>
   );
 }
-function Select({
+
+function SelectField({
   label,
   value,
   options,
@@ -762,70 +873,18 @@ function Select({
     </Field>
   );
 }
+
 function Summary({ label, value }: { label: string; value: string | number }) {
   return (
-    <div className="rounded-lg border bg-card px-4 py-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="mt-1 text-xl font-semibold">
+    <div className="rounded-xl border border-[#E2E8F0] bg-slate-50/40 px-4 py-3">
+      <p className="text-xs text-[#64748B]">{label}</p>
+      <p className="mt-1 text-xl font-bold text-[#1E293B]">
         {typeof value === "number" ? nf.format(value) : value}
       </p>
     </div>
   );
 }
-function Pagination({
-  meta,
-  page,
-  limit,
-  onPage,
-  onLimit,
-}: {
-  meta: ReportResult["meta"];
-  page: number;
-  limit: number;
-  onPage: (n: number) => void;
-  onLimit: (n: number) => void;
-}) {
-  const from = meta.total ? (page - 1) * limit + 1 : 0,
-    to = Math.min(page * limit, meta.total);
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-sm print:hidden">
-      <span className="text-muted-foreground">
-        Hiển thị {nf.format(from)}–{nf.format(to)} / {nf.format(meta.total)} bản
-        ghi
-      </span>
-      <div className="flex items-center gap-2">
-        <select
-          className="h-8 rounded border bg-background px-2"
-          value={limit}
-          onChange={(e) => onLimit(Number(e.target.value))}
-        >
-          {[20, 50, 100].map((n) => (
-            <option key={n}>{n}</option>
-          ))}
-        </select>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={page <= 1}
-          onClick={() => onPage(page - 1)}
-        >
-          Trước
-        </Button>
-        <span>
-          Trang {page}/{meta.totalPages}
-        </span>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={page >= meta.totalPages}
-          onClick={() => onPage(page + 1)}
-        >
-          Sau
-        </Button>
-      </div>
-    </div>
-  );
-}
+
 function printReport(report: ReportResult, pdf: boolean) {
   const popup = window.open("", "_blank");
   if (!popup) throw new Error("POPUP_BLOCKED");
@@ -839,7 +898,7 @@ function printReport(report: ReportResult, pdf: boolean) {
     )
     .join("");
   popup.document.write(
-    `<!doctype html><html><head><title>${escapeHtml(report.data.title)}</title><style>@page{size:A4 landscape;margin:14mm}body{font:12px Arial;color:#111}h1{font-size:18px;margin:0}h2{font-size:15px;margin:6px 0 2px}.meta{color:#555;margin-bottom:16px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #bbb;padding:6px;text-align:left}th{background:#eee}footer{position:fixed;bottom:0;font-size:10px;color:#666}</style></head><body><h1>HỆ THỐNG QUẢN LÝ THIẾT BỊ</h1><h2>${escapeHtml(report.data.title)}</h2><p class="meta">Ngày xuất: ${new Date().toLocaleString("vi-VN")} · Tổng bản ghi: ${report.meta.total}${pdf ? " · Chọn ‘Lưu dưới dạng PDF’ trong hộp thoại in" : ""}</p><table><thead><tr>${heads}</tr></thead><tbody>${rows}</tbody></table><footer>PMQLTB · Báo cáo được tạo từ dữ liệu hệ thống</footer><script>window.onload=()=>setTimeout(()=>window.print(),200)</script></body></html>`,
+    `<!doctype html><html><head><title>${escapeHtml(report.data.title)}</title><style>@page{size:A4 landscape;margin:14mm}body{font:12px Arial;color:#111}h1{font-size:18px;margin:0}h2{font-size:15px;margin:6px 0 2px}.meta{color:#555;margin-bottom:16px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #bbb;padding:6px;text-align:left}th{background:#eee}footer{position:fixed;bottom:0;font-size:10px;color:#666}</style></head><body><h1>HỆ THỐNG QUẢN LÝ THIẾT BỊ IT</h1><h2>${escapeHtml(report.data.title)}</h2><p class="meta">Ngày xuất: ${new Date().toLocaleString("vi-VN")} · Tổng bản ghi: ${report.meta.total}${pdf ? " · Chọn ‘Lưu dưới dạng PDF’ trong hộp thoại in" : ""}</p><table><thead><tr>${heads}</tr></thead><tbody>${rows}</tbody></table><footer>IT Asset Pro · Báo cáo được tạo từ dữ liệu hệ thống</footer><script>window.onload=()=>setTimeout(()=>window.print(),200)</script></body></html>`,
   );
   popup.document.close();
 }

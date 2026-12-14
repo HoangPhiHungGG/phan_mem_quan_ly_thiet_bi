@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { KeyRound, Loader2 } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api";
 
@@ -36,16 +36,16 @@ export default function ChangePasswordPage() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-100 p-4">
-      <div className="w-full max-w-md rounded-xl border bg-white p-6 shadow-sm sm:p-8">
+    <main className="flex min-h-screen items-center justify-center bg-[#F5F7FB] p-4">
+      <div className="w-full max-w-[420px] rounded-2xl border border-[#E2E8F0] bg-white p-7 shadow-sm sm:p-8">
         <div className="mb-6 flex items-center gap-3">
-          <div className="rounded-lg bg-primary p-2 text-primary-foreground">
-            <KeyRound className="h-6 w-6" />
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#2563EB] text-white shadow-xs">
+            <KeyRound className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-xl font-semibold">Đổi mật khẩu</h1>
-            <p className="text-sm text-muted-foreground">
-              Bạn cần đổi mật khẩu trước khi sử dụng hệ thống.
+            <h1 className="text-lg font-bold text-[#1E293B]">Đổi mật khẩu</h1>
+            <p className="text-xs text-[#64748B]">
+              Bạn cần cập nhật mật khẩu trước khi tiếp tục sử dụng.
             </p>
           </div>
         </div>
@@ -56,14 +56,13 @@ export default function ChangePasswordPage() {
           {error && (
             <p
               role="alert"
-              className="rounded-md bg-red-50 p-3 text-sm text-red-700"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-medium text-red-700"
             >
               {error}
             </p>
           )}
-          <Button className="w-full" disabled={busy}>
-            {busy && <Loader2 className="animate-spin" />}
-            {busy ? "Đang cập nhật..." : "Đổi mật khẩu"}
+          <Button className="h-10 w-full" loading={busy} type="submit">
+            {busy ? "Đang cập nhật..." : "Xác nhận đổi mật khẩu"}
           </Button>
         </form>
       </div>
@@ -81,10 +80,10 @@ function PasswordInput({
   policy?: boolean;
 }) {
   return (
-    <label className="block text-sm font-medium">
-      {label}
+    <label className="block text-sm font-medium text-[#1E293B]">
+      <span className="mb-1.5 block">{label}</span>
       <input
-        className="mt-1 w-full rounded-md border bg-background px-3 py-2 outline-none focus:ring-2 focus:ring-ring"
+        className="h-10 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 text-sm outline-none transition-colors focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/20"
         name={name}
         type="password"
         minLength={12}
@@ -96,8 +95,8 @@ function PasswordInput({
         }
       />
       {policy && (
-        <small className="text-muted-foreground">
-          Tối thiểu 12 ký tự, gồm chữ và số.
+        <small className="mt-1 block text-xs font-normal text-[#64748B]">
+          Tối thiểu 12 ký tự, bao gồm chữ cái và chữ số.
         </small>
       )}
     </label>

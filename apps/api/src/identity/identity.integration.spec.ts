@@ -14,7 +14,12 @@ import {
   DisplayCodeCounterSchema,
 } from "../display-codes/display-code.schemas";
 import { DisplayCodeService } from "../display-codes/display-code.service";
-import { Keeper, KeeperSchema } from "../catalog/catalog.schemas";
+import {
+  Keeper,
+  KeeperSchema,
+  Position,
+  PositionSchema,
+} from "../catalog/catalog.schemas";
 import { IdentityService } from "./identity.service";
 import {
   ALL_PERMISSIONS,
@@ -71,6 +76,7 @@ integration("IdentityService account lifecycle", () => {
     const warehouses = connection.model(Warehouse.name, WarehouseSchema);
     const locks = connection.model(BootstrapLock.name, BootstrapLockSchema);
     keepers = connection.model(Keeper.name, KeeperSchema);
+    const positions = connection.model(Position.name, PositionSchema);
     auditLogs = connection.model(AuditLog.name, AuditLogSchema);
     const audit = new AuditService(auditLogs);
     const displayCodes = new DisplayCodeService(
@@ -84,6 +90,7 @@ integration("IdentityService account lifecycle", () => {
       warehouses,
       locks,
       keepers,
+      positions,
       auditLogs,
       connection,
       { revokeUserSessions } as unknown as AuthService,

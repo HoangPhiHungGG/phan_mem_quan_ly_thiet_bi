@@ -7,6 +7,7 @@ import {
   Patch,
   Post,
   Query,
+  NotFoundException,
 } from "@nestjs/common";
 import { ApiCookieAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { CurrentUser, RequirePermissions } from "../auth/auth.decorators";
@@ -19,12 +20,18 @@ import {
   UpdateCatalogStatusDto,
 } from "./catalog.dto";
 import { CatalogService } from "./catalog.service";
+import { Types } from "mongoose";
 
 @ApiTags("catalog")
 @ApiCookieAuth(SESSION_COOKIE)
 @Controller("api/catalog")
 export class CatalogController {
   constructor(private readonly catalog: CatalogService) {}
+
+  private assertDeviceCatalog(type: string) {
+    if (["component-types", "component-models", "units"].includes(type))
+      throw new NotFoundException();
+  }
 
   @Get(":type")
   @RequirePermissions("catalog.read")
@@ -44,6 +51,7 @@ export class CatalogController {
       limit?: string;
     },
   ) {
+    this.assertDeviceCatalog(type);
     return this.catalog.list(type, query);
   }
 
@@ -51,6 +59,7 @@ export class CatalogController {
   @RequirePermissions("catalog.read")
   @ApiOperation({ summary: "Chi tiết một phần tử danh mục" })
   get(@Param("type") type: string, @Param("id") id: string) {
+    this.assertDeviceCatalog(type);
     return this.catalog.get(type, id);
   }
 
@@ -62,6 +71,7 @@ export class CatalogController {
     @Body() input: CreateCatalogDto,
     @CurrentUser() actor: CurrentActor,
   ) {
+    this.assertDeviceCatalog(type);
     return this.catalog.create(type, input, actor);
   }
 
@@ -74,6 +84,7 @@ export class CatalogController {
     @Body() input: UpdateCatalogDto,
     @CurrentUser() actor: CurrentActor,
   ) {
+    this.assertDeviceCatalog(type);
     return this.catalog.update(type, id, input, actor);
   }
 
@@ -88,6 +99,7 @@ export class CatalogController {
     @Body() input: UpdateCatalogStatusDto,
     @CurrentUser() actor: CurrentActor,
   ) {
+    this.assertDeviceCatalog(type);
     return this.catalog.setStatus(type, id, input.isActive, actor);
   }
 
@@ -103,7 +115,41 @@ export class CatalogController {
     @Param("id") id: string,
     @CurrentUser() actor: CurrentActor,
   ) {
+    this.assertDeviceCatalog(type);
     return this.catalog.remove(type, id, actor);
+  }
+
+  @Get("positions/department/:departmentId")
+  @RequirePermissions("catalog.read")
+  @ApiOperation({ summary: "Lấy danh sách chức vụ theo phòng ban" })
+  async getPositionsByDepartment(
+    @Param("departmentId") departmentId: string,
+    @Query("isActive") isActive?: string,
+  ) {
+    return this.catalog.list("positions", {
+      departmentId,
+      isActive,
+      page: "1",
+      limit: "1000",
+    });
+  }
+
+  @Post("positions/:id/validate")
+  @RequirePermissions("catalog.manage")
+  @ApiOperation({ summary: "Validate chức vụ thuộc phòng ban" })
+  async validatePositionDepartment(
+    @Param("id") positionId: string,
+    @Body("departmentId") departmentId: string,
+  ) {
+    const position = await this.catalog.get("positions", positionId);
+    const positionData: any = (position as any).data || position;
+    if (!positionData.departmentId) {
+      return { valid: false, message: "Chức vụ chưa được gán phòng ban" };
+    }
+    if (positionData.departmentId.toString() !== departmentId) {
+      return { valid: false, message: "Chức vụ không thuộc phòng ban này" };
+    }
+    return { valid: true };
   }
 }
 

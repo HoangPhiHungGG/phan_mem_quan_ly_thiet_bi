@@ -17,9 +17,10 @@ import { LOAN_OUT_CONDITIONS, LOAN_IN_CONDITIONS } from "./loan.constants";
 import { OPERATION_TYPES } from "./operation.schemas";
 
 export class OperationLineDto {
-  @IsEnum(["DEVICE", "PART"]) kind!: "DEVICE" | "PART";
+  // PART remains in the type for reading legacy records, but new requests only accept devices.
+  @IsEnum(["DEVICE"]) kind!: "DEVICE" | "PART";
   @IsOptional() @IsMongoId() deviceId?: string;
-  @IsOptional() @IsMongoId() partId?: string;
+  partId?: string;
   @IsInt() @Min(1) quantity!: number;
   @IsOptional() @IsEnum(["GOOD", "DEGRADED", "BROKEN"]) handoverCondition?:
     "GOOD" | "DEGRADED" | "BROKEN";

@@ -32,6 +32,10 @@ export type CatalogType = (typeof CATALOG_TYPES)[number];
 export class CreateCatalogDto {
   @ApiPropertyOptional()
   @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+  @ApiPropertyOptional()
+  @IsOptional()
   @IsString()
   @Length(1, 80)
   code?: string;
@@ -134,6 +138,10 @@ export class CreateCatalogDto {
 }
 
 export class UpdateCatalogDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

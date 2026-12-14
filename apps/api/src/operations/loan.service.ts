@@ -99,6 +99,10 @@ export class LoanService {
       Math.max(1, Math.trunc(Number(query.limit) || 20)),
     );
     const filter: Record<string, unknown> = { type: "LOAN" };
+    if (query.deviceId) {
+      this.id(query.deviceId);
+      filter.lines = { $elemMatch: { deviceId: query.deviceId } };
+    }
     if (query.returnable === "true") {
       filter.status = { $in: LOAN_OPEN_STATUSES };
       filter.lines = {
@@ -211,9 +215,12 @@ export class LoanService {
       .findOne({ _id: input.receiverKeeperId, isActive: true })
       .session(session)
       .lean();
-    const departmentId =
-      input.receiverDepartmentId ||
-      (keeper?.departmentId ? String(keeper.departmentId) : undefined);
+    // Phòng ban luôn được xác định từ hồ sơ nhân viên (keeper), không tin
+    // tưởng giá trị gửi từ frontend để tránh người dùng chọn phòng ban khác
+    // với phòng ban thực sự của nhân viên.
+    const departmentId = keeper?.departmentId
+      ? String(keeper.departmentId)
+      : undefined;
     if (
       !keeper ||
       !departmentId ||
@@ -259,7 +266,7 @@ export class LoanService {
       if (
         !device ||
         !device.isActive ||
-        device.usageStatus !== "IN_STOCK" ||
+        device.usageStatus !== "CHUA_SU_DUNG" ||
         device.techCondition === "BROKEN" ||
         String(device.warehouseId) !== input.sourceWarehouseId ||
         device.keeperId ||
@@ -500,7 +507,7 @@ export class LoanService {
             {
               _id: line.deviceId,
               warehouseId: op.sourceWarehouseId,
-              usageStatus: "IN_STOCK",
+              usageStatus: "CHUA_SU_DUNG",
               techCondition: { $ne: "BROKEN" },
               isActive: true,
               keeperId: null,

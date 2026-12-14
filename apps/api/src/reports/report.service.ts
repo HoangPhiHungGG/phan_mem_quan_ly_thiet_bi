@@ -180,7 +180,6 @@ export class ReportService {
     actor: CurrentActor,
   ): Definition {
     if (type === "assets") return this.assets(q, actor);
-    if (type === "parts") return this.partsReport(q, actor);
     if (type === "inventory") return this.stock(q, actor);
     if (type === "receipts") return this.receipt(q, actor);
     if (

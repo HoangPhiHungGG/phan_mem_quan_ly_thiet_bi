@@ -71,7 +71,13 @@ KeeperSchema.index({ status: 1, isActive: 1 });
 // Chức vụ nhân viên
 @Schema({ collection: "positions", timestamps: true })
 export class Position {
-  @Prop({ required: true, trim: true, uppercase: true, maxlength: 50 })
+  @Prop({
+    required: true,
+    trim: true,
+    uppercase: true,
+    maxlength: 50,
+    immutable: true,
+  })
   code!: string;
 
   @Prop({ required: true, trim: true, maxlength: 150 })
@@ -80,12 +86,22 @@ export class Position {
   @Prop({ trim: true, maxlength: 500 })
   description?: string;
 
+  @Prop({
+    type: MongooseSchema.Types.ObjectId,
+    ref: "Department",
+    required: true,
+  })
+  departmentId?: Types.ObjectId;
+
   @Prop({ default: true })
   isActive!: boolean;
 }
 
 export const PositionSchema = SchemaFactory.createForClass(Position);
 PositionSchema.index({ code: 1 }, { unique: true });
+PositionSchema.index({ departmentId: 1, code: 1 }, { unique: true, sparse: true });
+PositionSchema.index({ departmentId: 1, name: 1 }, { unique: true, sparse: true });
+PositionSchema.index({ departmentId: 1, isActive: 1 });
 
 @Schema({ collection: "suppliers", timestamps: true })
 export class Supplier {

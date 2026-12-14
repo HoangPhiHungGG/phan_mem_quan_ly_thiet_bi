@@ -23,12 +23,12 @@ const toNumber = (value: unknown): number | undefined =>
 
 // Dòng hàng: backend chỉd tin nội số lượng/đơn giá; backend tính lại thành tiền.
 export class PurchaseItemDto {
-  @ApiProperty({ enum: PURCHASE_ITEM_KINDS })
-  @IsEnum(PURCHASE_ITEM_KINDS)
+  @ApiProperty({ enum: ["DEVICE"] })
+  @IsEnum(["DEVICE"])
   kind!: (typeof PURCHASE_ITEM_KINDS)[number];
 
   @ApiPropertyOptional() @IsOptional() @IsMongoId() deviceTypeId?: string;
-  @ApiPropertyOptional() @IsOptional() @IsMongoId() partId?: string;
+  partId?: string;
   @ApiPropertyOptional() @IsOptional() @IsMongoId() modelId?: string;
   @ApiPropertyOptional() @IsOptional() @IsMongoId() unitId?: string;
 

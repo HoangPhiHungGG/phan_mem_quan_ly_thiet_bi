@@ -62,7 +62,7 @@ integration("Legacy unwarehoused device migration", () => {
     const alreadyStored = await devices.create({
       assetCode: "STORED-001",
       techCondition: "GOOD",
-      usageStatus: "IN_STOCK",
+      usageStatus: "CHUA_SU_DUNG",
       warehouseId: other._id,
     });
     const inUse = await devices.create({
@@ -85,7 +85,7 @@ integration("Legacy unwarehoused device migration", () => {
     expect(
       migrated.every((d) => String(d.warehouseId) === String(target._id)),
     ).toBe(true);
-    expect(migrated.every((d) => d.usageStatus === "IN_STOCK")).toBe(true);
+    expect(migrated.every((d) => d.usageStatus === "CHUA_SU_DUNG")).toBe(true);
     expect(
       await transactions.countDocuments({ source: "LEGACY_MIGRATION" }),
     ).toBe(2);

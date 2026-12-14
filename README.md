@@ -2,7 +2,7 @@
 
 # PMQLTB
 
-### Hệ thống quản lý thiết bị, linh kiện và vòng đời tài sản dành cho phòng IT
+### Hệ thống quản lý thiết bị IT và vòng đời tài sản dành cho phòng IT
 
 [![Next.js](https://img.shields.io/badge/Next.js-15-000000?logo=nextdotjs)](https://nextjs.org/)
 [![React](https://img.shields.io/badge/React-19-149ECA?logo=react)](https://react.dev/)
@@ -16,9 +16,25 @@ Một nền tảng thống nhất để quản lý tài sản IT từ lúc tiế
 
 ---
 
+## Mục lục
+
+- [Tổng quan](#tổng-quan)
+- [Chức năng chính](#chức-năng-chính)
+- [Kiến trúc](#kiến-trúc)
+- [Công nghệ](#công-nghệ)
+- [Cài đặt và chạy local](#cài-đặt-và-chạy-local)
+- [Tạo quản trị viên đầu tiên](#tạo-quản-trị-viên-đầu-tiên)
+- [Bảo mật và tính nhất quán](#bảo-mật)
+- [Kiểm thử và chất lượng](#kiểm-thử-và-chất-lượng)
+- [Migration dữ liệu](#migration-dữ-liệu)
+- [Lệnh thường dùng](#lệnh-thường-dùng)
+- [Tài liệu dự án](#tài-liệu-dự-án)
+
+---
+
 ## Tổng quan
 
-PMQLTB giúp phòng IT theo dõi chính xác thiết bị và linh kiện tại từng kho, bộ phận và người giữ. Hệ thống dùng chứng từ và giao dịch kho làm nguồn dữ liệu nghiệp vụ, có phân quyền chi tiết, nhật ký audit và các state machine bảo vệ luồng xử lý.
+PMQLTB giúp phòng IT theo dõi thiết bị tại từng kho, bộ phận và người giữ. Hệ thống dùng chứng từ và giao dịch kho làm nguồn dữ liệu nghiệp vụ, có phân quyền chi tiết, nhật ký audit và các state machine bảo vệ luồng xử lý.
 
 Giao diện hỗ trợ desktop, tablet và mobile; API có tài liệu Swagger; MongoDB chạy ở chế độ replica set để hỗ trợ transaction ngay trong môi trường phát triển.
 
@@ -28,10 +44,9 @@ Giao diện hỗ trợ desktop, tablet và mobile; API có tài liệu Swagger; 
 | ---------------------- | ------------------------------------------------------------------------------------- |
 | **Tổng quan**          | KPI tài sản, phân bổ thiết bị, cảnh báo, xu hướng nhập/xuất và hoạt động gần đây      |
 | **Thiết bị**           | Tạo/import tài sản vào kho trực tiếp, quản lý asset code, serial, model và vòng đời   |
-| **Linh kiện**          | Quản lý theo số lượng hoặc serial; import Excel, tồn tối thiểu, loại và model độc lập |
-| **Kho**                | Chọn kho tại chỗ, xem thiết bị thực tế trong kho, tồn linh kiện và lịch sử giao dịch  |
-| **Nhập kho linh kiện** | Lập, hoàn tất và đảo phiếu nhập linh kiện/số dư đầu kỳ bằng transaction               |
-| **Cấp phát**           | Giao thiết bị/linh kiện cho nhân sự hoặc bộ phận                                      |
+| **Kho**                | Chọn kho tại chỗ, xem thiết bị thực tế trong kho và lịch sử giao dịch                 |
+| **Nhập kho**           | Lập, hoàn tất và đảo phiếu nhập thiết bị bằng transaction                             |
+| **Cấp phát**           | Giao thiết bị cho nhân sự hoặc bộ phận                                                 |
 | **Mượn / trả**         | Theo dõi hạn trả, trả từng phần, tình trạng nhận lại và lịch sử trả                   |
 | **Điều chuyển**        | Điều chuyển giữa các kho với bước xuất, tiếp nhận và từ chối                          |
 | **Thu hồi**            | Thu hồi tài sản đã cấp phát về kho và ghi nhận tình trạng thực tế                     |
@@ -43,20 +58,25 @@ Giao diện hỗ trợ desktop, tablet và mobile; API có tài liệu Swagger; 
 | **Quản trị**           | Tài khoản, khóa/mở khóa, vai trò, permission, đặt lại mật khẩu và audit log           |
 | **Thông báo**          | Chuông thông báo theo tài khoản, badge chưa đọc, đánh dấu đọc và trang tổng hợp       |
 
+### Chức vụ gắn với phòng ban
+
+- Mỗi chức vụ tham chiếu phòng ban bằng `departmentId` kiểu MongoDB ObjectId.
+- Mã chức vụ được Backend tự sinh theo dạng `T0001`, `T0002`, ...; bộ đếm được giữ riêng để tránh tái sử dụng mã đã cấp.
+- Danh sách chức vụ sắp xếp theo phần số của mã trước khi phân trang; tìm kiếm và lọc phòng ban vẫn giữ cùng thứ tự.
+- Form nhân viên tải chức vụ theo phòng ban đã chọn và kiểm tra quan hệ phòng ban/chức vụ ở Backend trước khi lưu.
+
 ### Tiếp nhận thiết bị và import Excel
 
 - Khi tạo thiết bị, người dùng chọn kho nhận. Backend ghi đồng thời hồ sơ thiết bị ở trạng thái `IN_STOCK`, giao dịch tài sản `INITIAL_RECEIPT` và audit log trong một MongoDB transaction.
-- Thiết bị và linh kiện đều có luồng import hai bước: **xem trước** để kiểm tra dữ liệu, sau đó **xác nhận** mới ghi database.
+- Thiết bị có luồng import hai bước: **xem trước** để kiểm tra dữ liệu, sau đó **xác nhận** mới ghi database.
 - File mẫu Excel có sẵn trang dữ liệu và hướng dẫn. Hệ thống kiểm tra định dạng, danh mục tham chiếu, dữ liệu trùng, giới hạn dung lượng và số dòng trước khi import.
 - Phiên import có thời hạn, chống commit lặp và hỗ trợ chính sách dừng hoặc bỏ qua dữ liệu trùng.
-- Import thiết bị tạo lịch sử `AssetTransaction`; import linh kiện điều chỉnh tồn bằng `InventoryTransaction`, giúp truy vết đầy đủ thay vì sửa số dư trực tiếp.
+- Import thiết bị tạo lịch sử `AssetTransaction` để truy vết đầy đủ.
 
 | API                                | Quyền               | Mục đích                      |
 | ---------------------------------- | ------------------- | ----------------------------- |
 | `POST /api/devices/import/preview` | `devices.import`    | Kiểm tra trước file thiết bị  |
 | `POST /api/devices/import/commit`  | `devices.import`    | Xác nhận import thiết bị      |
-| `POST /api/parts/import/preview`   | `components.import` | Kiểm tra trước file linh kiện |
-| `POST /api/parts/import/commit`    | `components.import` | Xác nhận import linh kiện     |
 
 ## Kiến trúc
 
@@ -121,12 +141,16 @@ npm run dev
 ```env
 PORT=3001
 MONGODB_URI=mongodb://127.0.0.1:27017/pmqltb?replicaSet=rs0&directConnection=true
-CORS_ORIGINS=http://localhost:3000
+CORS_ORIGINS=http://localhost:3000,http://192.168.1.20:3000
 SESSION_TTL_HOURS=8
-NEXT_PUBLIC_API_URL=http://localhost:3001
+NEXT_PUBLIC_API_URL=
 ```
 
 Không commit `.env`, mật khẩu hoặc URI chứa credential. MongoDB local dùng replica set một node để transaction hoạt động; `npm run db:stop` dừng container nhưng giữ nguyên volume dữ liệu.
+
+### Truy cập từ mạng LAN
+
+Chạy API và web trên máy chủ; mở cổng 3000 và 3001 trong firewall nội bộ. Các máy trạm truy cập `http://<IP-máy-chủ>:3000`. Để `NEXT_PUBLIC_API_URL` trống thì trình duyệt tự gọi API tại cùng hostname, cổng 3001. Thêm từng origin frontend được phép vào `CORS_ORIGINS` (ví dụ `http://192.168.1.20:3000`, phân tách bằng dấu phẩy). Nếu dùng domain, HTTPS hoặc cổng API khác, đặt `NEXT_PUBLIC_API_URL` thành URL API đầy đủ và cấu hình CORS theo origin frontend tương ứng. MongoDB chỉ chạy trên máy chủ; các máy trạm không cần cài database.
 
 ## Tạo quản trị viên đầu tiên
 
@@ -171,8 +195,6 @@ flowchart LR
 - Chênh lệch kiểm kê không tự sửa dữ liệu gốc khi chưa được xử lý.
 - Thiết bị mới được đưa thẳng vào kho đã chọn và có giao dịch `INITIAL_RECEIPT`; không cần lập thêm phiếu nhập thiết bị.
 - Thiết bị chỉ được tính là trong kho khi có trạng thái `IN_STOCK`, có `warehouseId` và không có người giữ.
-- Linh kiện theo serial yêu cầu số lượng khớp với số serial hợp lệ.
-- Model thiết bị và model linh kiện được phân tách bằng `entityType`.
 - Các thao tác quan trọng dùng transaction hoặc optimistic concurrency.
 
 ## Kiểm thử và chất lượng
@@ -201,6 +223,10 @@ npm run migrate:display-codes --workspace=@pmqltb/api -- --apply
 # Đưa thiết bị cũ chưa có kho vào kho có tên chính xác "Kho IT"
 npm run migrate:unwarehoused-devices --workspace=@pmqltb/api
 npm run migrate:unwarehoused-devices --workspace=@pmqltb/api -- --apply
+
+# Gán phòng ban hiện có cho ba chức vụ cũ (không tạo phòng ban mới)
+npm run migrate:position-departments --workspace=@pmqltb/api
+npm run migrate:position-departments --workspace=@pmqltb/api -- --apply
 ```
 
 Migration thiết bị chỉ xử lý tài sản đang hoạt động, có trạng thái `NOT_RECEIVED` và chưa có kho. Mỗi thiết bị được cập nhật trong transaction riêng, giữ nguyên `_id`, tạo `AssetTransaction` nguồn `LEGACY_MIGRATION` và có thể chạy lại an toàn. Lệnh sẽ dừng nếu không tìm thấy hoặc có nhiều kho cùng tên `Kho IT`.
@@ -234,6 +260,18 @@ unset RESET_PASSWORD_NEW_PASSWORD
 ```
 
 Lệnh không in mật khẩu, cập nhật password hash và thu hồi phiên cũ của tài khoản.
+
+## Tài liệu dự án
+
+| Tài liệu | Nội dung |
+| --- | --- |
+| [Tóm tắt dự án](docs/PROJECT_BRIEF.md) | Mục tiêu, phạm vi và đối tượng sử dụng |
+| [Kiến trúc](docs/ARCHITECTURE.md) | Cấu trúc ứng dụng và các thành phần chính |
+| [Mô hình dữ liệu](docs/DATA_MODEL.md) | Entity, quan hệ và quy ước dữ liệu |
+| [Thiết kế API](docs/API_DESIGN.md) | Endpoint và hợp đồng API |
+| [Quy tắc nghiệp vụ](docs/BUSINESS_RULES.md) | Luồng nghiệp vụ và điều kiện hợp lệ |
+| [Thiết kế giao diện](docs/UI_DESIGN.md) | Quy ước trải nghiệm và thành phần giao diện |
+| [Tiến độ](docs/PROGRESS.md) | Các hạng mục đã triển khai |
 
 ## Nguyên tắc dữ liệu
 

@@ -16,10 +16,16 @@ import {
   ValidateNested,
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
-import { PART_TRACKING_MODES, TECH_CONDITIONS } from "./equipment.schemas";
+import { DEVICE_GROUPS, PART_TRACKING_MODES, TECH_CONDITIONS, USAGE_STATUSES } from "./equipment.schemas";
 import { INVENTORY_TYPES } from "../inventory/inventory.dto";
 
 export class CreateDeviceDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Length(1, 150)
+  name?: string;
+
   @ApiProperty()
   @IsString()
   @Length(1, 80)
@@ -50,10 +56,22 @@ export class CreateDeviceDto {
   @IsMongoId()
   deviceTypeId!: string;
 
+  // Nhóm thiết bị IT (bắt buộc, 1 trong 7 nhóm)
+  @ApiProperty({ enum: DEVICE_GROUPS })
+  @IsEnum(DEVICE_GROUPS)
+  deviceGroup!: (typeof DEVICE_GROUPS)[number];
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsMongoId()
   supplierId?: string;
+
+  // Hãng sản xuất
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Length(1, 150)
+  manufacturer?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -71,6 +89,11 @@ export class CreateDeviceDto {
   @IsOptional()
   @IsDateString()
   warrantyUntil?: string;
+
+  // Thông số kỹ thuật (JSON linh hoạt theo từng nhóm thiết bị)
+  @ApiPropertyOptional({ type: Object })
+  @IsOptional()
+  specifications?: Record<string, unknown>;
 
   @ApiProperty({ enum: TECH_CONDITIONS })
   @IsEnum(TECH_CONDITIONS)
@@ -83,14 +106,49 @@ export class CreateDeviceDto {
   notes?: string;
 }
 
-// Không cho sửa trực tiếp: người giữ, bộ phận, kho/vị trí, trạng thái sử dụng
-// (chỉ thay đổi qua nghiệp vụ cấp phát/thu hồi/điều chuyển ở bước sau)
 export class UpdateDeviceDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Length(1, 150)
+  name?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
   @Length(1, 120)
   serial?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Length(1, 80)
+  assetCode?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsMongoId()
+  warehouseId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsMongoId()
+  departmentId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsMongoId()
+  keeperId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsMongoId()
+  locationId?: string;
+
+  @ApiPropertyOptional({ enum: USAGE_STATUSES })
+  @IsOptional()
+  @IsEnum(USAGE_STATUSES)
+  usageStatus?: (typeof USAGE_STATUSES)[number];
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -102,10 +160,21 @@ export class UpdateDeviceDto {
   @IsMongoId()
   deviceTypeId?: string;
 
+  @ApiPropertyOptional({ enum: DEVICE_GROUPS })
+  @IsOptional()
+  @IsEnum(DEVICE_GROUPS)
+  deviceGroup?: (typeof DEVICE_GROUPS)[number];
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsMongoId()
   supplierId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Length(1, 150)
+  manufacturer?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -123,6 +192,16 @@ export class UpdateDeviceDto {
   @IsOptional()
   @IsDateString()
   warrantyUntil?: string;
+
+  @ApiPropertyOptional({ type: Object })
+  @IsOptional()
+  specifications?: Record<string, unknown>;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Length(1, 50)
+  employeeCode?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

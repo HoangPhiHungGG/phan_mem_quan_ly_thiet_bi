@@ -27,6 +27,7 @@ import type {
   UpdatePartDto,
 } from "./equipment.dto";
 import {
+  DEVICE_GROUPS,
   Device,
   type DeviceDocument,
   Part,
@@ -41,6 +42,7 @@ import {
   InventoryTransaction,
 } from "../inventory/inventory.schemas";
 import { DisplayCodeService } from "../display-codes/display-code.service";
+import { RepairDocument, REPAIR_ACTIVE_STATUSES } from "../repairs/repairs.schemas";
 
 type AnyModel = Model<any>;
 
@@ -92,6 +94,8 @@ export class EquipmentService {
     private readonly inventoryTransactions: AnyModel,
     @InjectModel(AssetTransaction.name)
     private readonly assetTransactions: Model<AssetTransaction>,
+    @InjectModel(RepairDocument.name)
+    private readonly repairs: AnyModel,
     private readonly audit: AuditService,
     private readonly displayCodes: DisplayCodeService,
   ) {}
@@ -109,12 +113,15 @@ export class EquipmentService {
     if (
       typeof error !== "object" ||
       error === null ||
-      !("keyPattern" in error)
+      (!("keyPattern" in error) && !("keyValue" in error))
     ) {
       return undefined;
     }
-    const keyPattern = (error as { keyPattern?: Record<string, unknown> })
-      .keyPattern;
+    const duplicate = error as {
+      keyPattern?: Record<string, unknown>;
+      keyValue?: Record<string, unknown>;
+    };
+    const keyPattern = duplicate.keyPattern ?? duplicate.keyValue;
     if (!keyPattern) return undefined;
     // Compound serial indexes normally start with partId. Prefer the field that
     // explains the conflict to the caller instead of the first index key.
@@ -139,6 +146,7 @@ export class EquipmentService {
   async listDevices(query: {
     q?: string;
     deviceTypeId?: string;
+    deviceGroup?: string;
     modelId?: string;
     available?: string;
     usageStatus?: string;
@@ -147,6 +155,9 @@ export class EquipmentService {
     keeperId?: string;
     warehouseId?: string;
     locationId?: string;
+    warrantyStatus?: string;
+    sortBy?: string;
+    sortDir?: string;
     page?: string;
     limit?: string;
   }) {
@@ -157,11 +168,14 @@ export class EquipmentService {
       const pattern = new RegExp(escapeRegex(query.q.trim()), "i");
       filter.$or = [
         { assetCode: pattern },
+        { name: pattern },
         { serial: pattern },
+        { manufacturer: pattern },
         { notes: pattern },
       ];
     }
     if (query.deviceTypeId) filter.deviceTypeId = query.deviceTypeId;
+    if (query.deviceGroup) filter.deviceGroup = query.deviceGroup;
     if (query.modelId) filter.modelId = query.modelId;
     if (
       query.usageStatus &&
@@ -177,17 +191,36 @@ export class EquipmentService {
     if (query.keeperId) filter.keeperId = query.keeperId;
     if (query.warehouseId) filter.warehouseId = query.warehouseId;
     if (query.locationId) filter.locationId = query.locationId;
+    if (query.warrantyStatus === "expiring") {
+      const now = new Date();
+      const soon = new Date(now);
+      soon.setDate(soon.getDate() + 30);
+      filter.warrantyUntil = { $gte: now, $lte: soon };
+    } else if (query.warrantyStatus === "expired") {
+      filter.warrantyUntil = { $lt: new Date() };
+    }
     if (query.available === "true")
       Object.assign(filter, {
-        usageStatus: "IN_STOCK",
+        usageStatus: { $in: ["CHUA_SU_DUNG", "IN_STOCK"] },
         techCondition: { $ne: "BROKEN" },
         keeperId: null,
       });
+    const allowedSort: Record<string, string> = {
+      assetCode: "assetCode",
+      name: "name",
+      deviceGroup: "deviceGroup",
+      purchasedAt: "purchasedAt",
+      warrantyUntil: "warrantyUntil",
+      usageStatus: "usageStatus",
+      createdAt: "createdAt",
+    };
+    const sortField = allowedSort[query.sortBy ?? ""] ?? "createdAt";
+    const sortOrder = query.sortDir === "asc" ? 1 : -1;
     const [items, total] = await Promise.all([
       this.devices
         .find(filter)
         .populate(DEVICE_POPULATE)
-        .sort({ createdAt: -1 })
+        .sort({ [sortField]: sortOrder })
         .skip((page - 1) * limit)
         .limit(limit)
         .lean()
@@ -229,11 +262,15 @@ export class EquipmentService {
         const created = await this.devices.create(
           [
             {
+              name: input.name?.trim(),
               assetCode: input.assetCode.trim().toUpperCase(),
               serial: emptyToUndefined(input.serial)?.toUpperCase(),
               modelId: input.modelId,
               deviceTypeId: input.deviceTypeId,
+              deviceGroup: input.deviceGroup,
               supplierId: input.supplierId,
+              manufacturer: input.manufacturer?.trim(),
+              specifications: input.specifications,
               purchasedAt: input.purchasedAt,
               receivedAt: new Date(),
               purchasePrice: input.purchasePrice,
@@ -241,7 +278,7 @@ export class EquipmentService {
               techCondition: input.techCondition,
               notes: input.notes?.trim(),
               warehouseId: warehouse._id,
-              usageStatus: "IN_STOCK",
+              usageStatus: "CHUA_SU_DUNG",
               departmentId: undefined,
               keeperId: undefined,
               locationId: undefined,
@@ -288,11 +325,13 @@ export class EquipmentService {
       return { data: device.toObject() };
     } catch (error) {
       if (this.isDuplicate(error)) {
+        const field = this.duplicateField(error);
+        if (field !== "serial" && field !== "assetCode") {
+          throw new ConflictException({ code: "DEVICE_CREATE_CONFLICT" });
+        }
         throw new ConflictException({
           code:
-            this.duplicateField(error) === "serial"
-              ? "DEVICE_SERIAL_EXISTS"
-              : "DEVICE_CODE_EXISTS",
+            field === "serial" ? "DEVICE_SERIAL_EXISTS" : "DEVICE_CODE_EXISTS",
         });
       }
       throw error;
@@ -301,19 +340,26 @@ export class EquipmentService {
     }
   }
 
-  // Không cho sửa trực tiếp: người giữ, bộ phận, kho/vị trí, trạng thái sử dụng
-  // (chỉ thay đổi qua nghiệp vụ cấp phát/thu hồi/điều chuyển ở bước sau)
   async updateDevice(id: string, input: UpdateDeviceDto, actor: CurrentActor) {
     if (!Types.ObjectId.isValid(id))
       throw new NotFoundException({ code: "RESOURCE_NOT_FOUND" });
     await this.validateDeviceRefs(input);
     const update: Record<string, unknown> = {};
+    if (input.name !== undefined) update.name = emptyToUndefined(input.name);
     if (input.serial !== undefined)
       update.serial = emptyToUndefined(input.serial)?.toUpperCase();
     if (input.modelId !== undefined) update.modelId = input.modelId;
     if (input.deviceTypeId !== undefined)
       update.deviceTypeId = input.deviceTypeId;
+    if (input.deviceGroup !== undefined)
+      update.deviceGroup = input.deviceGroup;
     if (input.supplierId !== undefined) update.supplierId = input.supplierId;
+    if (input.manufacturer !== undefined)
+      update.manufacturer = input.manufacturer?.trim();
+    if (input.specifications !== undefined)
+      update.specifications = input.specifications;
+    if (input.employeeCode !== undefined)
+      update.employeeCode = input.employeeCode?.trim().toUpperCase();
     if (input.purchasedAt !== undefined) update.purchasedAt = input.purchasedAt;
     if (input.purchasePrice !== undefined)
       update.purchasePrice = input.purchasePrice;
@@ -322,6 +368,14 @@ export class EquipmentService {
     if (input.techCondition !== undefined)
       update.techCondition = input.techCondition;
     if (input.notes !== undefined) update.notes = input.notes.trim();
+    if (input.assetCode !== undefined)
+      update.assetCode = input.assetCode.trim().toUpperCase();
+    if (input.warehouseId !== undefined) update.warehouseId = input.warehouseId;
+    if (input.departmentId !== undefined)
+      update.departmentId = input.departmentId;
+    if (input.keeperId !== undefined) update.keeperId = input.keeperId;
+    if (input.locationId !== undefined) update.locationId = input.locationId;
+    if (input.usageStatus !== undefined) update.usageStatus = input.usageStatus;
     try {
       const device = await this.devices
         .findByIdAndUpdate(id, { $set: update }, { new: true })
@@ -382,11 +436,48 @@ export class EquipmentService {
   async removeDevice(id: string, actor: CurrentActor) {
     if (!Types.ObjectId.isValid(id))
       throw new NotFoundException({ code: "RESOURCE_NOT_FOUND" });
+    const activeRepair = await this.repairs.exists({
+      deviceId: id,
+      status: { $in: REPAIR_ACTIVE_STATUSES },
+    });
+    if (activeRepair)
+      throw new ConflictException({
+        code: "DEVICE_CANNOT_BE_DELETED",
+        message: "Không thể xóa thiết bị đang có phiếu sửa chữa chưa hoàn tất.",
+      });
     const device = await this.devices
-      .findByIdAndUpdate(id, { $set: { isActive: false } }, { new: true })
+      .findOneAndUpdate(
+        {
+          _id: id,
+          isActive: true,
+          keeperId: null,
+          loanId: { $exists: false },
+          usageStatus: {
+            $nin: [
+              "DANG_SU_DUNG",
+              "IN_USE",
+              "LENT",
+              "DANG_SUA_CHUA",
+              "REPAIRING",
+              "DANG_BAO_TRI",
+              "IN_TRANSIT",
+            ],
+          },
+        },
+        { $set: { isActive: false } },
+        { new: true },
+      )
       .lean()
       .exec();
-    if (!device) throw new NotFoundException({ code: "RESOURCE_NOT_FOUND" });
+    if (!device) {
+      const exists = await this.devices.exists({ _id: id });
+      if (!exists) throw new NotFoundException({ code: "RESOURCE_NOT_FOUND" });
+      throw new ConflictException({
+        code: "DEVICE_CANNOT_BE_DELETED",
+        message:
+          "Không thể xóa thiết bị đang cấp phát, mượn, sửa chữa, bảo trì hoặc điều chuyển. Hãy hoàn tất nghiệp vụ trước.",
+      });
+    }
     await this.audit.write({
       actorUserId: actor.userId,
       action: "DEVICE_DEACTIVATED",
@@ -713,6 +804,11 @@ export class EquipmentService {
       input.deviceTypeId,
       "DEVICE_TYPE_REFERENCE_INVALID",
     );
+    if (
+      input.deviceGroup &&
+      !(DEVICE_GROUPS as readonly string[]).includes(input.deviceGroup)
+    )
+      throw new BadRequestException({ code: "DEVICE_GROUP_INVALID" });
     await this.assertRef(
       this.suppliers,
       input.supplierId,
@@ -731,6 +827,16 @@ export class EquipmentService {
         throw new BadRequestException({ code: "MODEL_DEVICE_TYPE_MISMATCH" });
       }
     }
+    const dto = input as UpdateDeviceDto;
+    await this.assertRef(this.warehouses, dto.warehouseId, "WAREHOUSE_REFERENCE_INVALID");
+    await this.assertRef(this.departments, dto.departmentId, "DEPARTMENT_REFERENCE_INVALID");
+    await this.assertRef(this.keepers, dto.keeperId, "KEEPER_REFERENCE_INVALID");
+    await this.assertRef(this.locations, dto.locationId, "LOCATION_REFERENCE_INVALID");
+    if (
+      dto.usageStatus &&
+      !(USAGE_STATUSES as readonly string[]).includes(dto.usageStatus)
+    )
+      throw new BadRequestException({ code: "USAGE_STATUS_INVALID" });
   }
 
   private async validatePartRefs(

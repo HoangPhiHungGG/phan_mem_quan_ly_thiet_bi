@@ -17,11 +17,11 @@ import {
 } from "./liquidation.schemas";
 
 export class LiquidationLineDto {
-  @IsEnum(LIQUIDATION_LINE_KINDS)
+  @IsEnum(["DEVICE"])
   kind!: (typeof LIQUIDATION_LINE_KINDS)[number];
   @IsOptional() @IsMongoId() deviceId?: string;
-  @IsOptional() @IsMongoId() partId?: string;
-  @IsOptional() @IsMongoId() partSerialId?: string;
+  partId?: string;
+  partSerialId?: string;
   @IsOptional() @IsMongoId() repairId?: string;
   @IsInt() @Min(1) quantity!: number;
   @IsOptional() @IsInt() @Min(0) liquidationValue?: number;

@@ -15,6 +15,7 @@ type Notification = {
   isRead: boolean;
   createdAt: string;
 };
+
 const relativeTime = (value: string) => {
   const diff = Date.now() - new Date(value).getTime();
   const minute = Math.floor(diff / 60000);
@@ -33,6 +34,7 @@ export function NotificationBell() {
   const [loading, setLoading] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const router = useRouter();
+
   const refreshCount = async () => {
     try {
       setCount(
@@ -46,6 +48,7 @@ export function NotificationBell() {
       /* API status remains usable when notifications are unavailable */
     }
   };
+
   const load = async () => {
     setLoading(true);
     try {
@@ -58,6 +61,7 @@ export function NotificationBell() {
       setLoading(false);
     }
   };
+
   useEffect(() => {
     void refreshCount();
     const id = window.setInterval(() => void refreshCount(), 60000);
@@ -68,6 +72,7 @@ export function NotificationBell() {
       window.removeEventListener("focus", focus);
     };
   }, []);
+
   useEffect(() => {
     const outside = (event: MouseEvent) => {
       if (root.current && !root.current.contains(event.target as Node))
@@ -83,11 +88,13 @@ export function NotificationBell() {
       document.removeEventListener("keydown", escape);
     };
   }, []);
+
   const toggle = () => {
     const next = !open;
     setOpen(next);
     if (next) void load();
   };
+
   const read = async (item: Notification) => {
     if (!item.isRead) {
       await apiFetch(`/api/notifications/${item._id}/read`, {
@@ -103,47 +110,50 @@ export function NotificationBell() {
     setOpen(false);
     if (item.route) router.push(item.route);
   };
+
   const readAll = async () => {
     await apiFetch("/api/notifications/read-all", { method: "PATCH" });
     setItems((current) => current.map((item) => ({ ...item, isRead: true })));
     setCount(0);
   };
+
   return (
     <div className="relative" ref={root}>
       <button
         type="button"
         onClick={toggle}
-        className="relative rounded-full p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+        className="relative rounded-lg p-2 text-[#64748B] transition-colors hover:bg-slate-100 hover:text-[#1E293B]"
         aria-label="Thông báo"
         aria-expanded={open}
       >
         <Bell className="h-5 w-5" />
         {count > 0 && (
-          <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-red-600 px-1 text-center text-[10px] font-bold leading-5 text-white">
+          <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold text-white">
             {count > 99 ? "99+" : count}
           </span>
         )}
       </button>
       {open && (
-        <div className="absolute right-0 z-50 mt-2 w-[min(26rem,calc(100vw-1.5rem))] overflow-hidden rounded-lg border bg-card shadow-xl">
-          <div className="flex items-center justify-between border-b px-4 py-3">
-            <h2 className="font-semibold">Thông báo</h2>
+        <div className="absolute right-0 z-50 mt-2 w-[min(25rem,calc(100vw-1.5rem))] overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-xl">
+          <div className="flex items-center justify-between border-b border-[#E2E8F0] px-4 py-3">
+            <h2 className="text-sm font-semibold text-[#1E293B]">Thông báo</h2>
             <button
+              type="button"
               onClick={() => void readAll()}
               disabled={count === 0}
-              className="flex items-center gap-1 text-xs text-secondary disabled:opacity-50"
+              className="flex items-center gap-1 text-xs font-medium text-[#2563EB] hover:underline disabled:opacity-50"
             >
-              <CheckCheck className="h-4 w-4" />
+              <CheckCheck className="h-3.5 w-3.5" />
               Đánh dấu đã đọc
             </button>
           </div>
           <div className="max-h-[60vh] overflow-y-auto">
             {loading ? (
-              <div className="flex justify-center p-8">
+              <div className="flex justify-center p-8 text-[#64748B]">
                 <Loader2 className="h-5 w-5 animate-spin" />
               </div>
             ) : items.length === 0 ? (
-              <p className="p-8 text-center text-sm text-muted-foreground">
+              <p className="p-8 text-center text-sm text-[#64748B]">
                 Bạn chưa có thông báo nào.
               </p>
             ) : (
@@ -152,18 +162,20 @@ export function NotificationBell() {
                   type="button"
                   key={item._id}
                   onClick={() => void read(item)}
-                  className={`block w-full border-b p-4 text-left hover:bg-muted/70 ${!item.isRead ? "bg-secondary/5" : ""}`}
+                  className={`block w-full border-b border-[#E2E8F0] px-4 py-3 text-left transition-colors hover:bg-slate-50 ${!item.isRead ? "bg-blue-50/40" : ""}`}
                 >
-                  <div className="flex gap-2">
+                  <div className="flex gap-2.5">
                     <span
-                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${item.isRead ? "bg-transparent" : item.severity === "CRITICAL" ? "bg-red-600" : "bg-secondary"}`}
+                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${item.isRead ? "bg-transparent" : item.severity === "CRITICAL" ? "bg-red-600" : "bg-[#2563EB]"}`}
                     />
-                    <div>
-                      <p className="text-sm font-medium">{item.title}</p>
-                      <p className="mt-1 text-sm text-muted-foreground">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-[#1E293B]">
+                        {item.title}
+                      </p>
+                      <p className="mt-0.5 text-xs text-[#64748B]">
                         {item.message}
                       </p>
-                      <p className="mt-1 text-xs text-muted-foreground">
+                      <p className="mt-1 text-[11px] text-[#94A3B8]">
                         {relativeTime(item.createdAt)}
                       </p>
                     </div>
@@ -175,7 +187,7 @@ export function NotificationBell() {
           <Link
             onClick={() => setOpen(false)}
             href="/thong-bao"
-            className="block p-3 text-center text-sm font-medium text-secondary hover:bg-muted"
+            className="block border-t border-[#E2E8F0] bg-slate-50/60 p-2.5 text-center text-xs font-semibold text-[#2563EB] hover:bg-slate-100"
           >
             Xem tất cả thông báo
           </Link>

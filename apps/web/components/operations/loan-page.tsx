@@ -267,6 +267,8 @@ export function LoanPage() {
   const [warehouses, setWarehouses] = useState<CatalogOption[]>([]);
   const [keepers, setKeepers] = useState<CatalogOption[]>([]);
   const [departments, setDepartments] = useState<CatalogOption[]>([]);
+  const [selectedDepartmentName, setSelectedDepartmentName] = useState("");
+  const [departmentWarning, setDepartmentWarning] = useState("");
   const [devices, setDevices] = useState<LoanDevice[]>([]);
   const [deviceLoading, setDeviceLoading] = useState(false);
   const [deviceVersion, setDeviceVersion] = useState(0);
@@ -367,6 +369,8 @@ export function LoanPage() {
     setEditing(null);
     setForm(initialForm());
     setLines([newLine()]);
+    setSelectedDepartmentName("");
+    setDepartmentWarning("");
   }
   function changeTab(value: "borrow" | "return") {
     setTab(value);
@@ -407,6 +411,11 @@ export function LoanPage() {
           reason: fresh.reason,
           note: fresh.note ?? "",
         });
+        setSelectedDepartmentName(
+          typeof fresh.receiverDepartmentId === "object"
+            ? String((fresh.receiverDepartmentId as { name?: string })?.name ?? "")
+            : "",
+        );
         setLines(
           fresh.lines
             .filter((line) => line.kind === "DEVICE")
@@ -462,6 +471,12 @@ export function LoanPage() {
     setSuccess("");
     if (!lines.length || !form.reason.trim()) {
       setError("Nhập mục đích và ít nhất một thiết bị mượn.");
+      return;
+    }
+    if (!form.receiverDepartmentId) {
+      setError(
+        "Chưa xác định bộ phận cho người mượn. Vui lòng chọn nhân viên đã được phân phòng ban.",
+      );
       return;
     }
     if (form.dueDate < form.operationDate) {
@@ -721,26 +736,48 @@ export function LoanPage() {
                 placeholder="Chọn người mượn"
                 options={keepers}
                 value={form.receiverKeeperId}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const keeper = keepers.find(
+                    (item) => item.value === e.target.value,
+                  );
                   setForm({
                     ...form,
                     receiverKeeperId: e.target.value,
-                    receiverDepartmentId:
-                      keepers.find((item) => item.value === e.target.value)
-                        ?.departmentId ?? "",
-                  })
-                }
+                    // Phòng ban tự động xác định từ nhân viên được chọn,
+                    // không cho người dùng tự chọn phòng khác.
+                    receiverDepartmentId: keeper?.departmentId ?? "",
+                  });
+                  setSelectedDepartmentName(
+                    typeof keeper?.departmentId === "object"
+                      ? String(
+                          (keeper.departmentId as { name?: string })?.name ??
+                            "",
+                        )
+                      : keeper?.departmentId
+                        ? departments.find(
+                            (d) => d.value === keeper.departmentId,
+                          )?.label ?? ""
+                        : "",
+                  );
+                  setDepartmentWarning(
+                    keeper?.departmentId
+                      ? ""
+                      : "Nhân viên này chưa được phân phòng ban. Vui lòng cập nhật thông tin nhân viên trước khi mượn thiết bị.",
+                  );
+                }}
               />
-              <Select
+              <Input
                 label="Bộ phận *"
                 required
-                placeholder="Chọn bộ phận"
-                options={departments}
-                value={form.receiverDepartmentId}
-                onChange={(e) =>
-                  setForm({ ...form, receiverDepartmentId: e.target.value })
-                }
+                readOnly
+                placeholder="Tự động theo người mượn"
+                value={selectedDepartmentName}
               />
+              {departmentWarning && (
+                <p className="text-xs text-amber-700 bg-amber-50 rounded p-2">
+                  {departmentWarning}
+                </p>
+              )}
               <Input
                 label="Hạn trả *"
                 required

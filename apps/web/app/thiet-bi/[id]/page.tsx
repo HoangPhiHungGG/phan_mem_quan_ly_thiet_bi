@@ -3,16 +3,39 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { ArrowLeft, Paperclip, Plus, Trash2 } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
+import {
+  DeviceForm,
+  type DeviceFormValues,
+} from "@/components/equipment/device-form";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input, Select, Textarea } from "@/components/ui/input";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState, ErrorState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
+import { PageHeader } from "@/components/ui/page-header";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs } from "@/components/ui/tabs";
+import { useToast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/api";
 import {
+  DEVICE_GROUP_LABELS,
   DEVICE_TYPE_LABELS,
   USAGE_STATUS_LABELS,
   formatDate,
   formatMoney,
+  getTechConditionVariant,
+  getUsageStatusVariant,
   loadCatalogOptions,
   type CatalogOption,
 } from "@/lib/catalogs";
@@ -21,8 +44,12 @@ type Ref = { _id: string; name?: string; displayName?: string } | null;
 
 type DeviceDetail = {
   _id: string;
+  name?: string;
   assetCode: string;
   serial?: string;
+  deviceGroup?: string;
+  manufacturer?: string;
+  specifications?: Record<string, unknown>;
   modelId: Ref;
   deviceTypeId: Ref;
   supplierId: Ref;
@@ -52,6 +79,16 @@ type RepairHistory = {
   result?: string;
   status: string;
 };
+
+type OperationHistory = {
+  _id: string;
+  code: string;
+  type: string;
+  status: string;
+  operationDate: string;
+  reason?: string;
+};
+
 type LiquidationHistory = {
   _id: string;
   code: string;
@@ -61,6 +98,7 @@ type LiquidationHistory = {
   completedBy?: Ref;
   lines: Array<{ deviceId?: Ref; liquidationValue: number }>;
 };
+
 const LIQUIDATION_METHOD_LABELS: Record<string, string> = {
   SALE: "Bán",
   DESTROY: "Tiêu hủy",
@@ -84,21 +122,45 @@ const REPAIR_TYPE_LABELS: Record<string, string> = {
   EXTERNAL: "Đơn vị bên ngoài",
 };
 
+const OPERATION_TYPE_LABELS: Record<string, string> = {
+  ISSUE: "Cấp phát",
+  RECOVERY: "Thu hồi",
+  TRANSFER: "Chuyển kho",
+  LOAN: "Mượn thiết bị",
+};
+
+const OPERATION_STATUS_LABELS: Record<string, string> = {
+  DRAFT: "Nháp",
+  PENDING: "Chờ xử lý",
+  IN_TRANSIT: "Đang vận chuyển",
+  PARTIAL: "Đã trả một phần",
+  COMPLETED: "Hoàn tất",
+  REJECTED: "Từ chối",
+};
+
 export default function DeviceDetailPage() {
   const { hasPermission } = useAuth();
+  const toast = useToast();
   const params = useParams<{ id: string }>();
   const id = params.id;
+
   const [device, setDevice] = useState<DeviceDetail | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  const [tab, setTab] = useState("overview");
   const [formError, setFormError] = useState("");
-  const [saved, setSaved] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [savingAttachments, setSavingAttachments] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [repairHistory, setRepairHistory] = useState<RepairHistory[]>([]);
+  const [operationHistory, setOperationHistory] = useState<OperationHistory[]>([]);
   const [liquidationHistory, setLiquidationHistory] = useState<
     LiquidationHistory[]
   >([]);
   const [opts, setOpts] = useState<Record<string, CatalogOption[]>>({});
+
   const canManage = hasPermission("devices.manage");
+  const canManageCatalog = hasPermission("catalog.manage");
+  const canViewOperationHistory = hasPermission("operations.read");
 
   const load = useCallback(() => {
     setState("loading");
@@ -111,13 +173,47 @@ export default function DeviceDetailPage() {
       .catch(() => setState("error"));
   }, [id]);
 
-  useEffect(() => load(), [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      if (window.location.hash === "#edit-profile") setTab("edit");
+      if (window.location.hash === "#repairs") setTab("repairs");
+      if (window.location.hash === "#history") setTab("history");
+    }
+  }, []);
+
   useEffect(() => {
     if (!hasPermission("repair.view")) return;
     apiFetch<{ data: RepairHistory[] }>(`/api/repairs/device/${id}/history`)
       .then((result) => setRepairHistory(result.data))
       .catch(() => setRepairHistory([]));
   }, [hasPermission, id]);
+
+  useEffect(() => {
+    if (!hasPermission("operations.read")) return;
+    Promise.all([
+      apiFetch<{ data: OperationHistory[] }>(
+        `/api/operations?deviceId=${encodeURIComponent(id)}&limit=100`,
+      ),
+      apiFetch<{ data: OperationHistory[] }>(
+        `/api/operations?type=LOAN&deviceId=${encodeURIComponent(id)}&limit=100`,
+      ),
+    ])
+      .then(([operations, loans]) =>
+        setOperationHistory(
+          [...operations.data, ...loans.data].sort(
+            (a, b) =>
+              new Date(b.operationDate).getTime() -
+              new Date(a.operationDate).getTime(),
+          ),
+        ),
+      )
+      .catch(() => setOperationHistory([]));
+  }, [hasPermission, id]);
+
   useEffect(() => {
     if (!hasPermission("liquidation.view")) return;
     apiFetch<{ data: LiquidationHistory[] }>(
@@ -126,54 +222,107 @@ export default function DeviceDetailPage() {
       .then((result) => setLiquidationHistory(result.data))
       .catch(() => setLiquidationHistory([]));
   }, [hasPermission, id]);
+
   useEffect(() => {
     Promise.all([
       loadCatalogOptions("device-models"),
       loadCatalogOptions("device-types"),
       loadCatalogOptions("suppliers"),
+      loadCatalogOptions("warehouses"),
+      loadCatalogOptions("departments"),
+      loadCatalogOptions("keepers"),
+      loadCatalogOptions("locations"),
     ])
-      .then(([models, deviceTypes, suppliers]) =>
-        setOpts({ models, deviceTypes, suppliers }),
+      .then(
+        ([
+          models,
+          deviceTypes,
+          suppliers,
+          warehouses,
+          departments,
+          keepers,
+          locations,
+        ]) =>
+          setOpts({
+            models,
+            deviceTypes,
+            suppliers,
+            warehouses,
+            departments,
+            keepers,
+            locations,
+          }),
       )
       .catch(() => undefined);
   }, []);
 
-  async function saveProfile(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function addOption(key: string, option: CatalogOption) {
+    setOpts((current) => ({
+      ...current,
+      [key]: [...(current[key] ?? []), option].sort((a, b) =>
+        a.label.localeCompare(b.label, "vi"),
+      ),
+    }));
+  }
+
+  // Trạng thái sử dụng cũ (legacy) vẫn còn trong một số bản ghi cũ nhưng
+  // không còn thuộc enum USAGE_STATUSES của backend, ví dụ IT-LAP-101 có
+  // usageStatus = "IN_STOCK". Chuẩn hóa về giá trị hiện tại tương đương
+  // trước khi gửi PATCH để tránh lỗi validation 400. Thiết bị khác đã có
+  // giá trị hợp lệ thì giữ nguyên, không ảnh hưởng dữ liệu của chúng.
+  const LEGACY_USAGE_STATUS: Record<string, string> = {
+    IN_STOCK: "CHUA_SU_DUNG",
+  };
+
+  async function saveProfile(values: DeviceFormValues) {
     setFormError("");
-    setSaved(false);
-    const form = new FormData(event.currentTarget);
-    const value = (name: string) => {
-      const raw = form.get(name);
-      return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
-    };
+    setSavingProfile(true);
     try {
+      const cleanedSpecs = Object.fromEntries(
+        Object.entries(values.specifications)
+          .map(([k, v]) => [k, v.trim()])
+          .filter(([, v]) => Boolean(v)),
+      );
+      const usageStatus =
+        LEGACY_USAGE_STATUS[values.usageStatus] ?? values.usageStatus;
       await apiFetch(`/api/devices/${id}`, {
         method: "PATCH",
         body: JSON.stringify({
-          serial: value("serial"),
-          modelId: value("modelId"),
-          deviceTypeId: value("deviceTypeId"),
-          supplierId: value("supplierId"),
-          purchasedAt: value("purchasedAt"),
-          purchasePrice: value("purchasePrice")
-            ? Number(value("purchasePrice"))
+          name: values.name.trim() || undefined,
+          deviceGroup: values.deviceGroup,
+          deviceTypeId: values.deviceTypeId || undefined,
+          manufacturer: values.manufacturer.trim() || undefined,
+          supplierId: values.supplierId || undefined,
+          warehouseId: values.warehouseId || undefined,
+          departmentId: values.departmentId || undefined,
+          keeperId: values.keeperId || undefined,
+          locationId: values.locationId || undefined,
+          usageStatus: usageStatus || undefined,
+          assetCode: values.assetCode.trim() || undefined,
+          purchasedAt: values.purchasedAt || undefined,
+          purchasePrice: values.purchasePrice.trim()
+            ? Number(values.purchasePrice)
             : undefined,
-          warrantyUntil: value("warrantyUntil"),
-          techCondition: form.get("techCondition"),
-          notes: value("notes"),
+          warrantyUntil: values.warrantyUntil || undefined,
+          techCondition: values.techCondition,
+          notes: values.notes.trim() || undefined,
+          specifications: cleanedSpecs,
         }),
       });
-      setSaved(true);
+      toast.success("Đã cập nhật hồ sơ thiết bị");
       load();
     } catch (error) {
-      setFormError(error instanceof Error ? error.message : "Không thể lưu.");
+      setFormError(
+        error instanceof Error ? error.message : "Không thể lưu hồ sơ.",
+      );
+    } finally {
+      setSavingProfile(false);
     }
   }
 
   async function saveAttachments() {
     setFormError("");
-    setSaved(false);
+    setSavingAttachments(true);
     try {
       await apiFetch(`/api/devices/${id}/attachments`, {
         method: "PATCH",
@@ -181,317 +330,336 @@ export default function DeviceDetailPage() {
           attachments: attachments.filter((item) => item.name.trim()),
         }),
       });
-      setSaved(true);
+      toast.success("Đã lưu danh sách tệp đính kèm");
       load();
     } catch (error) {
-      setFormError(
-        error instanceof Error ? error.message : "Không thể lưu tệp đính kèm.",
+      toast.error(
+        "Không thể lưu tệp đính kèm",
+        error instanceof Error ? error.message : "Vui lòng thử lại.",
       );
+    } finally {
+      setSavingAttachments(false);
     }
   }
+
   if (state === "loading") {
     return (
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" /> Đang tải hồ sơ...
+      <div className="space-y-4">
+        <Skeleton className="h-8 w-48" />
+        <Skeleton className="h-44 w-full" />
+        <Skeleton className="h-64 w-full" />
       </div>
     );
   }
+
   if (state === "error" || !device) {
     return (
-      <p role="alert" className="rounded-md bg-red-50 p-4 text-sm text-red-700">
-        Không thể tải hồ sơ thiết bị.{" "}
-        <Link href="/thiet-bi" className="underline">
-          Về danh sách
-        </Link>
-      </p>
+      <ErrorState
+        title="Không thể tải hồ sơ thiết bị"
+        description="Thiết bị không tồn tại hoặc bạn không có quyền xem."
+        onRetry={load}
+      />
     );
   }
 
-  const info: [string, string][] = [
-    ["Mã tài sản", device.assetCode],
-    ["Serial", device.serial ?? "—"],
-    ["Ngày mua", formatDate(device.purchasedAt)],
-    ["Giá mua", formatMoney(device.purchasePrice)],
-    ["Bảo hành đến", formatDate(device.warrantyUntil)],
-    [
-      "Tình trạng kỹ thuật",
-      DEVICE_TYPE_LABELS[device.techCondition] ?? device.techCondition,
-    ],
-    [
-      "Trạng thái sử dụng",
-      USAGE_STATUS_LABELS[device.usageStatus] ?? device.usageStatus,
-    ],
-    ["Bộ phận", device.departmentId?.name ?? "—"],
-    ["Kho", device.warehouseId?.name ?? "—"],
-    ["Vị trí", device.locationId?.name ?? "—"],
-    ["Người giữ", device.keeperId?.displayName ?? "—"],
-    ["Nhà cung cấp", device.supplierId?.name ?? "—"],
-    ["Ghi chú", device.notes ?? "—"],
+  const specsEntries = Object.entries(device.specifications ?? {}).filter(
+    ([, value]) => value !== undefined && value !== null && String(value).trim() !== "",
+  );
+
+  const tabItems = [
+    { key: "overview", label: "Thông tin chi tiết" },
+    ...(canManage ? [{ key: "edit", label: "Chỉnh sửa hồ sơ" }] : []),
+    ...(canViewOperationHistory
+      ? [{ key: "history", label: "Lịch sử sử dụng", count: operationHistory.length }]
+      : []),
+    ...(hasPermission("repair.view")
+      ? [{ key: "repairs", label: "Lịch sử sửa chữa", count: repairHistory.length }]
+      : []),
+    ...(hasPermission("liquidation.view")
+      ? [
+          {
+            key: "liquidations",
+            label: "Thanh lý",
+            count: liquidationHistory.length,
+          },
+        ]
+      : []),
   ];
 
   return (
-    <div className="space-y-6">
-      <Link
-        href="/thiet-bi"
-        className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="h-4 w-4" /> Danh sách thiết bị
-      </Link>
-
+    <div className="space-y-5">
       <div>
-        <h2 className="text-2xl font-bold">
-          Hồ sơ thiết bị · {device.assetCode}
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          Model: {device.modelId?.name ?? "—"} · Loại:{" "}
-          {device.deviceTypeId?.name ?? "—"}
-        </p>
+        <Link
+          href="/thiet-bi"
+          className="mb-2 inline-flex items-center gap-1.5 text-xs font-medium text-[#64748B] transition-colors hover:text-[#2563EB]"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Quay lại danh sách thiết bị
+        </Link>
+        <PageHeader
+          title={`${device.assetCode}${device.name ? ` · ${device.name}` : ""}`}
+          description={`${DEVICE_GROUP_LABELS[device.deviceGroup ?? ""] ?? device.deviceTypeId?.name ?? "Thiết bị IT"} · Model: ${device.modelId?.name ?? "—"}`}
+          actions={
+            <div className="flex items-center gap-2">
+              <Badge dot variant={getUsageStatusVariant(device.usageStatus)}>
+                {USAGE_STATUS_LABELS[device.usageStatus] ?? device.usageStatus}
+              </Badge>
+              <Badge variant={getTechConditionVariant(device.techCondition)}>
+                {DEVICE_TYPE_LABELS[device.techCondition] ?? device.techCondition}
+              </Badge>
+            </div>
+          }
+          className="mb-0"
+        />
       </div>
 
-      {saved && (
-        <p className="rounded-md bg-green-50 p-3 text-sm text-green-700">
-          Đã lưu thay đổi.
-        </p>
-      )}
-      {formError && (
-        <p
-          role="alert"
-          className="rounded-md bg-red-50 p-3 text-sm text-red-700"
-        >
-          {formError}
-        </p>
-      )}
+      <Tabs items={tabItems} value={tab} onChange={setTab} />
 
-      <dl className="grid gap-x-6 gap-y-2 rounded-lg border bg-card p-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
-        {info.map(([label, value]) => (
-          <div key={label}>
-            <dt className="text-xs text-muted-foreground">{label}</dt>
-            <dd className="font-medium">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      {hasPermission("repair.view") && (
-        <section className="rounded-lg border bg-card p-4">
-          <div className="mb-3">
-            <h3 className="text-base font-semibold">Lịch sử sửa chữa</h3>
-            <p className="text-xs text-muted-foreground">
-              Toàn bộ phiếu sửa chữa đã lập cho thiết bị này.
-            </p>
-          </div>
-          {repairHistory.length === 0 ? (
-            <p className="rounded-md border border-dashed p-5 text-center text-sm text-muted-foreground">
-              Thiết bị chưa có lịch sử sửa chữa.
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-left text-sm">
-                <thead className="border-b bg-muted/50">
-                  <tr>
-                    <th className="p-2">Ngày</th>
-                    <th className="p-2">Mã phiếu</th>
-                    <th className="p-2">Lỗi</th>
-                    <th className="p-2">Đơn vị sửa</th>
-                    <th className="p-2 text-right">Chi phí</th>
-                    <th className="p-2">Kết quả</th>
-                    <th className="p-2">Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {repairHistory.map((repair) => (
-                    <tr key={repair._id} className="border-b last:border-0">
-                      <td className="p-2">{formatDate(repair.repairDate)}</td>
-                      <td className="p-2 font-medium">
-                        <Link
-                          href={`/sua-chua?repairId=${repair._id}`}
-                          className="text-primary hover:underline"
-                        >
-                          {repair.code}
-                        </Link>
-                      </td>
-                      <td className="max-w-56 p-2">
-                        <p className="line-clamp-2">
-                          {repair.issueDescription}
-                        </p>
-                      </td>
-                      <td className="p-2">
-                        {repair.vendor ||
-                          REPAIR_TYPE_LABELS[repair.repairType] ||
-                          "—"}
-                      </td>
-                      <td className="p-2 text-right">
-                        {formatMoney(repair.totalCost)}
-                      </td>
-                      <td className="max-w-52 p-2">
-                        <p className="line-clamp-2">{repair.result ?? "—"}</p>
-                      </td>
-                      <td className="p-2">
-                        {REPAIR_STATUS_LABELS[repair.status] ?? repair.status}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      )}
-      {hasPermission("liquidation.view") && (
-        <section className="rounded-lg border bg-card p-4">
-          <h3 className="text-base font-semibold">Lịch sử thanh lý</h3>
-          <p className="mb-3 text-xs text-muted-foreground">
-            Thông tin thanh lý vẫn được lưu sau khi tài sản rời vòng đời sử
-            dụng.
-          </p>
-          {liquidationHistory.length === 0 ? (
-            <p className="rounded-md border border-dashed p-5 text-center text-sm text-muted-foreground">
-              Thiết bị chưa được thanh lý.
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b bg-muted/50">
-                  <tr>
-                    <th className="p-2">Ngày thanh lý</th>
-                    <th className="p-2">Mã phiếu</th>
-                    <th className="p-2">Hình thức</th>
-                    <th className="p-2 text-right">Giá trị</th>
-                    <th className="p-2">Người thực hiện</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {liquidationHistory.map((item) => {
-                    const line = item.lines.find(
-                      (value) => value.deviceId?._id === id,
-                    );
-                    return (
-                      <tr key={item._id} className="border-b last:border-0">
-                        <td className="p-2">
-                          {formatDate(item.liquidationDate)}
-                        </td>
-                        <td className="p-2">
-                          <Link
-                            href={`/thanh-ly?liquidationId=${item._id}`}
-                            className="font-medium text-primary hover:underline"
-                          >
-                            {item.code}
-                          </Link>
-                        </td>
-                        <td className="p-2">
-                          {LIQUIDATION_METHOD_LABELS[item.method] ??
-                            item.method}
-                        </td>
-                        <td className="p-2 text-right">
-                          {formatMoney(
-                            line?.liquidationValue ?? item.totalValue,
+      {tab === "overview" && (
+        <div className="grid gap-5 lg:grid-cols-3">
+          <Card className="lg:col-span-2">
+            <CardHeader>
+              <div>
+                <CardTitle>Hồ sơ tài sản</CardTitle>
+                <CardDescription>
+                  Thông tin định danh, mua sắm và vị trí quản lý hiện tại
+                </CardDescription>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <dl className="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                <InfoField label="Mã thiết bị" value={device.assetCode} strong />
+                <InfoField label="Tên thiết bị" value={device.name ?? "—"} />
+                <InfoField
+                  label="Nhóm thiết bị"
+                  value={
+                    DEVICE_GROUP_LABELS[device.deviceGroup ?? ""] ??
+                    device.deviceGroup ??
+                    "—"
+                  }
+                />
+                <InfoField
+                  label="Loại thiết bị"
+                  value={device.deviceTypeId?.name ?? "—"}
+                />
+                <InfoField
+                  label="Hãng sản xuất"
+                  value={device.manufacturer ?? "—"}
+                />
+                <InfoField
+                  label="Model"
+                  value={device.modelId?.name ?? "—"}
+                />
+                <InfoField label="Serial Number" value={device.serial ?? "—"} />
+                <InfoField
+                  label="Nhà cung cấp"
+                  value={device.supplierId?.name ?? "—"}
+                />
+                <InfoField
+                  label="Ngày mua"
+                  value={formatDate(device.purchasedAt)}
+                />
+                <InfoField
+                  label="Giá mua"
+                  value={formatMoney(device.purchasePrice)}
+                />
+                <InfoField
+                  label="Bảo hành đến"
+                  value={formatDate(device.warrantyUntil)}
+                />
+                <InfoField
+                  label="Phòng ban"
+                  value={device.departmentId?.name ?? "—"}
+                />
+                <InfoField
+                  label="Người sử dụng"
+                  value={device.keeperId?.displayName ?? "—"}
+                />
+                <InfoField
+                  label="Kho quản lý"
+                  value={device.warehouseId?.name ?? "—"}
+                />
+                <InfoField
+                  label="Vị trí"
+                  value={device.locationId?.name ?? "—"}
+                />
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <dt className="text-xs text-[#64748B]">Ghi chú</dt>
+                  <dd className="mt-1 text-sm text-[#1E293B]">
+                    {device.notes || "—"}
+                  </dd>
+                </div>
+              </dl>
+            </CardContent>
+          </Card>
+
+          <div className="space-y-5">
+            <Card>
+              <CardHeader>
+                <div>
+                  <CardTitle>Thông số kỹ thuật</CardTitle>
+                  <CardDescription>Cấu hình phần cứng / chi tiết</CardDescription>
+                </div>
+              </CardHeader>
+              <CardContent>
+                {specsEntries.length === 0 ? (
+                  <p className="text-xs text-[#64748B]">
+                    Chưa cập nhật thông số kỹ thuật.
+                  </p>
+                ) : (
+                  <dl className="divide-y divide-[#E2E8F0] text-sm">
+                    {specsEntries.map(([key, value]) => (
+                      <div
+                        key={key}
+                        className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
+                      >
+                        <dt className="text-xs uppercase tracking-wide text-[#64748B]">
+                          {key}
+                        </dt>
+                        <dd className="text-right font-medium text-[#1E293B]">
+                          {String(value)}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <div>
+                  <CardTitle>Tài liệu / Hình ảnh đính kèm</CardTitle>
+                  <CardDescription>
+                    Hóa đơn, biên bản hoặc hình ảnh thiết bị
+                  </CardDescription>
+                </div>
+              </CardHeader>
+              <CardContent>
+                {device.attachments.length === 0 ? (
+                  <p className="text-xs text-[#64748B]">Chưa có tệp đính kèm.</p>
+                ) : (
+                  <ul className="space-y-2 text-sm">
+                    {device.attachments.map((att, idx) => (
+                      <li
+                        key={idx}
+                        className="flex items-start gap-2 rounded-lg border border-[#E2E8F0] p-2.5"
+                      >
+                        <Paperclip className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB]" />
+                        <div className="min-w-0 flex-1">
+                          {att.url ? (
+                            <a
+                              href={att.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="block truncate font-medium text-[#2563EB] hover:underline"
+                            >
+                              {att.name}
+                            </a>
+                          ) : (
+                            <p className="truncate font-medium text-[#1E293B]">
+                              {att.name}
+                            </p>
                           )}
-                        </td>
-                        <td className="p-2">
-                          {item.completedBy?.displayName ?? "—"}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+                          {att.note && (
+                            <p className="text-xs text-[#64748B]">{att.note}</p>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
       )}
-      {canManage && (
-        <>
-          <form
-            onSubmit={saveProfile}
-            className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-3"
-          >
-            <h3 className="text-base font-semibold sm:col-span-2 lg:col-span-3">
-              Sửa hồ sơ
-            </h3>
-            <Input
-              name="serial"
-              label="Serial"
-              defaultValue={device.serial ?? ""}
-              maxLength={120}
-            />
-            <Select
-              name="modelId"
-              label="Model thiết bị"
-              placeholder="-- Không chọn --"
-              options={opts.models ?? []}
-              defaultValue={device.modelId?._id ?? ""}
-            />
-            <Select
-              name="deviceTypeId"
-              label="Loại thiết bị"
-              placeholder="-- Không chọn --"
-              options={opts.deviceTypes ?? []}
-              defaultValue={device.deviceTypeId?._id ?? ""}
-            />
-            <Select
-              name="supplierId"
-              label="Nhà cung cấp"
-              placeholder="-- Không chọn --"
-              options={opts.suppliers ?? []}
-              defaultValue={device.supplierId?._id ?? ""}
-            />
-            <Input
-              name="purchasedAt"
-              label="Ngày mua"
-              type="date"
-              defaultValue={
-                device.purchasedAt ? device.purchasedAt.slice(0, 10) : ""
-              }
-            />
-            <Input
-              name="purchasePrice"
-              label="Giá mua (đ)"
-              type="number"
-              min={0}
-              defaultValue={device.purchasePrice ?? ""}
-            />
-            <Input
-              name="warrantyUntil"
-              label="Bảo hành đến"
-              type="date"
-              defaultValue={
-                device.warrantyUntil ? device.warrantyUntil.slice(0, 10) : ""
-              }
-            />
-            <Select
-              name="techCondition"
-              label="Tình trạng kỹ thuật"
-              required
-              defaultValue={device.techCondition}
-              options={Object.entries(DEVICE_TYPE_LABELS).map(
-                ([value, label]) => ({ value, label }),
-              )}
-            />
-            <Textarea
-              name="notes"
-              label="Ghi chú"
-              className="sm:col-span-2 lg:col-span-3"
-              defaultValue={device.notes ?? ""}
-            />
-            <p className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-3">
-              Người giữ, bộ phận, kho/vị trí và trạng thái sử dụng không sửa
-              trực tiếp ở đây — thay đổi qua nghiệp vụ cấp phát/thu hồi/điều
-              chuyển.
-            </p>
-            <div className="flex gap-2 sm:col-span-2 lg:col-span-3">
-              <Button type="submit">Lưu hồ sơ</Button>
-            </div>
-          </form>
 
-          <div className="rounded-lg border bg-card p-4">
-            <h3 className="mb-3 text-base font-semibold">Tệp đính kèm</h3>
-            <div className="space-y-3">
+      {tab === "edit" && canManage && (
+        <div className="space-y-5" id="edit-profile">
+          <Card>
+            <CardHeader>
+              <div>
+                <CardTitle>Chỉnh sửa hồ sơ thiết bị</CardTitle>
+                <CardDescription>
+                  Cập nhật thông số kỹ thuật, nhà cung cấp và thông tin bảo hành
+                </CardDescription>
+              </div>
+            </CardHeader>
+            <CardContent>
+              <DeviceForm
+                mode="edit"
+                initialValues={{
+                  assetCode: device.assetCode,
+                  name: device.name ?? "",
+                  deviceGroup: device.deviceGroup ?? "LAPTOP",
+                  deviceTypeId: device.deviceTypeId?._id ?? "",
+                  manufacturer: device.manufacturer ?? "",
+                  modelId: device.modelId?._id ?? "",
+                  serial: device.serial ?? "",
+                  techCondition: device.techCondition,
+                  supplierId: device.supplierId?._id ?? "",
+                warehouseId: device.warehouseId?._id ?? "",
+                departmentId: device.departmentId?._id ?? "",
+                keeperId: device.keeperId?._id ?? "",
+                locationId: device.locationId?._id ?? "",
+                usageStatus: device.usageStatus,
+                  purchasedAt: device.purchasedAt
+                    ? device.purchasedAt.slice(0, 10)
+                    : "",
+                  purchasePrice:
+                    typeof device.purchasePrice === "number"
+                      ? String(device.purchasePrice)
+                      : "",
+                  warrantyUntil: device.warrantyUntil
+                    ? device.warrantyUntil.slice(0, 10)
+                    : "",
+                  notes: device.notes ?? "",
+                  specifications: Object.fromEntries(
+                    Object.entries(device.specifications ?? {}).map(([k, v]) => [
+                      k,
+                      String(v ?? ""),
+                    ]),
+                  ),
+                }}
+                opts={opts}
+                canManageCatalog={canManageCatalog}
+                onOptionCreated={addOption}
+                onSubmit={saveProfile}
+                saving={savingProfile}
+                serverError={formError}
+              />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <div>
+                <CardTitle>Quản lý tệp & hình ảnh đính kèm</CardTitle>
+                <CardDescription>
+                  Thêm liên kết ảnh chụp, phiếu giao nhận hoặc chứng từ bảo hành
+                </CardDescription>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setAttachments([...attachments, { name: "" }])}
+              >
+                <Plus className="h-4 w-4" />
+                Thêm dòng
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-3">
               {attachments.map((item, index) => (
                 <div
                   key={index}
-                  className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]"
+                  className="grid items-end gap-3 rounded-lg border border-[#E2E8F0] bg-slate-50/40 p-3 sm:grid-cols-[1fr_1fr_1fr_auto]"
                 >
                   <Input
-                    label="Tên tệp"
+                    label="Tên tệp / ảnh"
                     value={item.name}
+                    placeholder="VD: Hóa đơn VAT"
                     onChange={(e) => {
                       const next = [...attachments];
                       next[index] = { ...item, name: e.target.value };
@@ -499,8 +667,9 @@ export default function DeviceDetailPage() {
                     }}
                   />
                   <Input
-                    label="Liên kết"
+                    label="Đường dẫn URL"
                     value={item.url ?? ""}
+                    placeholder="https://..."
                     onChange={(e) => {
                       const next = [...attachments];
                       next[index] = { ...item, url: e.target.value };
@@ -518,32 +687,247 @@ export default function DeviceDetailPage() {
                   />
                   <Button
                     type="button"
-                    variant="destructive"
-                    className="mt-4"
+                    variant="outline"
+                    size="icon"
+                    className="text-red-600 hover:bg-red-50"
                     onClick={() =>
                       setAttachments(attachments.filter((_, i) => i !== index))
                     }
+                    aria-label="Xóa dòng"
                   >
-                    Xóa
+                    <Trash2 className="h-4 w-4" />
                   </Button>
                 </div>
               ))}
-              <div className="flex gap-2">
+              <div className="flex justify-end pt-2">
                 <Button
                   type="button"
-                  variant="outline"
-                  onClick={() => setAttachments([...attachments, { name: "" }])}
+                  loading={savingAttachments}
+                  onClick={() => void saveAttachments()}
                 >
-                  Thêm dòng
-                </Button>
-                <Button type="button" onClick={saveAttachments}>
                   Lưu tệp đính kèm
                 </Button>
               </div>
-            </div>
-          </div>
-        </>
+            </CardContent>
+          </Card>
+        </div>
       )}
+
+      {tab === "history" && canViewOperationHistory && (
+        <Card>
+          <CardHeader>
+            <div>
+              <CardTitle>Lịch sử sử dụng</CardTitle>
+              <CardDescription>
+                Các phiếu cấp phát, thu hồi, mượn và chuyển kho liên quan đến {device.assetCode}.
+                {hasPermission("repair.view") && " Lịch sử sửa chữa được xem tại tab riêng."}
+              </CardDescription>
+            </div>
+          </CardHeader>
+          <CardContent className="p-0">
+            {operationHistory.length === 0 ? (
+              <EmptyState
+                className="border-0 py-10"
+                title="Thiết bị chưa có lịch sử nghiệp vụ"
+              />
+            ) : (
+              <TableContainer className="border-0 shadow-none">
+                <Table className="min-w-[620px]">
+                  <TableHeader>
+                    <tr>
+                      <TableHead>Ngày</TableHead>
+                      <TableHead>Thao tác</TableHead>
+                      <TableHead>Mã phiếu</TableHead>
+                      <TableHead>Trạng thái</TableHead>
+                      <TableHead>Lý do</TableHead>
+                    </tr>
+                  </TableHeader>
+                  <TableBody>
+                    {operationHistory.map((item) => (
+                      <TableRow key={item._id}>
+                        <TableCell>{formatDate(item.operationDate)}</TableCell>
+                        <TableCell>
+                          {OPERATION_TYPE_LABELS[item.type] ?? item.type}
+                        </TableCell>
+                        <TableCell className="font-medium">{item.code}</TableCell>
+                        <TableCell>
+                          <Badge variant="outline">
+                            {OPERATION_STATUS_LABELS[item.status] ?? item.status}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="max-w-64">
+                          <p className="line-clamp-2">{item.reason || "—"}</p>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {tab === "repairs" && hasPermission("repair.view") && (
+        <Card>
+          <CardHeader>
+            <div>
+              <CardTitle>Lịch sử sửa chữa & bảo trì</CardTitle>
+              <CardDescription>
+                Toàn bộ phiếu sửa chữa đã lập cho thiết bị {device.assetCode}
+              </CardDescription>
+            </div>
+          </CardHeader>
+          <CardContent className="p-0">
+            {repairHistory.length === 0 ? (
+              <EmptyState
+                className="border-0 py-10"
+                title="Thiết bị chưa có lịch sử sửa chữa"
+              />
+            ) : (
+              <TableContainer className="border-0 shadow-none">
+                <Table className="min-w-[760px]">
+                  <TableHeader>
+                    <tr>
+                      <TableHead>Ngày</TableHead>
+                      <TableHead>Mã phiếu</TableHead>
+                      <TableHead>Mô tả lỗi</TableHead>
+                      <TableHead>Đơn vị xử lý</TableHead>
+                      <TableHead className="text-right">Chi phí</TableHead>
+                      <TableHead>Kết quả</TableHead>
+                      <TableHead>Trạng thái</TableHead>
+                    </tr>
+                  </TableHeader>
+                  <TableBody>
+                    {repairHistory.map((repair) => (
+                      <TableRow key={repair._id}>
+                        <TableCell>{formatDate(repair.repairDate)}</TableCell>
+                        <TableCell>
+                          <Link
+                            href={`/sua-chua?repairId=${repair._id}`}
+                            className="font-semibold text-[#2563EB] hover:underline"
+                          >
+                            {repair.code}
+                          </Link>
+                        </TableCell>
+                        <TableCell className="max-w-56">
+                          <p className="line-clamp-2">{repair.issueDescription}</p>
+                        </TableCell>
+                        <TableCell>
+                          {repair.vendor ||
+                            REPAIR_TYPE_LABELS[repair.repairType] ||
+                            "—"}
+                        </TableCell>
+                        <TableCell className="text-right font-medium">
+                          {formatMoney(repair.totalCost)}
+                        </TableCell>
+                        <TableCell className="max-w-52">
+                          <p className="line-clamp-2">{repair.result ?? "—"}</p>
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="outline">
+                            {REPAIR_STATUS_LABELS[repair.status] ?? repair.status}
+                          </Badge>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {tab === "liquidations" && hasPermission("liquidation.view") && (
+        <Card>
+          <CardHeader>
+            <div>
+              <CardTitle>Lịch sử thanh lý</CardTitle>
+              <CardDescription>
+                Thông tin thanh lý tài sản được lưu giữ để phục vụ kiểm toán
+              </CardDescription>
+            </div>
+          </CardHeader>
+          <CardContent className="p-0">
+            {liquidationHistory.length === 0 ? (
+              <EmptyState
+                className="border-0 py-10"
+                title="Thiết bị chưa được thanh lý"
+              />
+            ) : (
+              <TableContainer className="border-0 shadow-none">
+                <Table>
+                  <TableHeader>
+                    <tr>
+                      <TableHead>Ngày thanh lý</TableHead>
+                      <TableHead>Mã phiếu</TableHead>
+                      <TableHead>Hình thức</TableHead>
+                      <TableHead className="text-right">Giá trị</TableHead>
+                      <TableHead>Người thực hiện</TableHead>
+                    </tr>
+                  </TableHeader>
+                  <TableBody>
+                    {liquidationHistory.map((item) => {
+                      const line = item.lines.find(
+                        (value) => value.deviceId?._id === id,
+                      );
+                      return (
+                        <TableRow key={item._id}>
+                          <TableCell>
+                            {formatDate(item.liquidationDate)}
+                          </TableCell>
+                          <TableCell>
+                            <Link
+                              href={`/thanh-ly?liquidationId=${item._id}`}
+                              className="font-semibold text-[#2563EB] hover:underline"
+                            >
+                              {item.code}
+                            </Link>
+                          </TableCell>
+                          <TableCell>
+                            {LIQUIDATION_METHOD_LABELS[item.method] ??
+                              item.method}
+                          </TableCell>
+                          <TableCell className="text-right font-medium">
+                            {formatMoney(
+                              line?.liquidationValue ?? item.totalValue,
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            {item.completedBy?.displayName ?? "—"}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            )}
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function InfoField({
+  label,
+  value,
+  strong = false,
+}: {
+  label: string;
+  value: string;
+  strong?: boolean;
+}) {
+  return (
+    <div>
+      <dt className="text-xs text-[#64748B]">{label}</dt>
+      <dd
+        className={`mt-1 text-sm ${strong ? "font-semibold text-[#2563EB]" : "font-medium text-[#1E293B]"}`}
+      >
+        {value}
+      </dd>
     </div>
   );
 }

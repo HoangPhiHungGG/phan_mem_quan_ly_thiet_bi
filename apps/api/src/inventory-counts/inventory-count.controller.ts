@@ -12,7 +12,6 @@ import type { CurrentActor } from "../auth/auth.types";
 import {
   CancelCountDto,
   CheckDeviceDto,
-  CheckPartDto,
   CreateCountDto,
   RecordUnexpectedDto,
   ResolveDiscrepancyDto,
@@ -58,14 +57,6 @@ export class InventoryCountController {
     @CurrentUser() a: CurrentActor,
   ) {
     return this.service.checkDevice(id, itemId, x, a);
-  }
-  @Patch(":id/parts/:itemId") @RequirePermissions("inventory.perform") part(
-    @Param("id") id: string,
-    @Param("itemId") itemId: string,
-    @Body() x: CheckPartDto,
-    @CurrentUser() a: CurrentActor,
-  ) {
-    return this.service.checkPart(id, itemId, x, a);
   }
   @Post(":id/unexpected")
   @RequirePermissions("inventory.perform")

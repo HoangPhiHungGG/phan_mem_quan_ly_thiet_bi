@@ -8,17 +8,17 @@ import { InventoryService } from "./inventory.service";
 @Controller("api/inventory")
 export class InventoryController {
   constructor(private readonly inventory: InventoryService) {}
-  @Get() @RequirePermissions("parts.read") list(
+  @Get() @RequirePermissions("warehouses.read", "devices.read") list(
     @Query("warehouseId") warehouseId: string,
   ) {
     return this.inventory.list(warehouseId);
   }
-  @Get("part/:partId") @RequirePermissions("parts.read") listPart(
+  @Get("part/:partId") @RequirePermissions("warehouses.read", "devices.read") listPart(
     @Param("partId") partId: string,
   ) {
     return this.inventory.listPart(partId);
   }
-  @Get("transactions") @RequirePermissions("parts.read") history(
+  @Get("transactions") @RequirePermissions("warehouses.read", "devices.read") history(
     @Query()
     query: {
       warehouseId?: string;
@@ -29,7 +29,7 @@ export class InventoryController {
   ) {
     return this.inventory.listTransactions(query);
   }
-  @Post("transactions") @RequirePermissions("parts.manage") create(
+  @Post("transactions") @RequirePermissions("warehouses.manage") create(
     @Body() input: CreateInventoryTransactionDto,
     @CurrentUser() actor: CurrentActor,
   ) {

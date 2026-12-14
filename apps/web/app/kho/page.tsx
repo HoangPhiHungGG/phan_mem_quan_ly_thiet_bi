@@ -1,21 +1,21 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
-import {
-  AlertTriangle,
-  Boxes,
-  Loader2,
-  Package,
-  Plus,
-  Warehouse as WarehouseIcon,
-} from "lucide-react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { Edit3, Package, Plus, Warehouse as WarehouseIcon } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
+import { WarehouseSelectionProvider } from "@/components/inventory/warehouse-selection";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Dialog } from "@/components/ui/dialog";
+import { EmptyState, ErrorState } from "@/components/ui/empty-state";
 import { Input, Select, Textarea } from "@/components/ui/input";
+import { PageHeader } from "@/components/ui/page-header";
+import { CardSkeleton, TableSkeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/components/ui/toast";
 import { apiFetch } from "@/lib/api";
 import { loadCatalogOptions, type CatalogOption } from "@/lib/catalogs";
+import { cn } from "@/lib/utils";
 import WarehouseDetailPage from "./[id]/page";
-import { WarehouseSelectionProvider } from "@/components/inventory/warehouse-selection";
 
 type Warehouse = {
   _id: string;
@@ -25,14 +25,15 @@ type Warehouse = {
   managerKeeperId?: { _id?: string; displayName?: string };
   isActive: boolean;
 };
+
 type Summary = {
   warehouse: Warehouse;
   devices: { total: number };
-  parts: { types: number; quantity: number; low: number; out: number };
 };
 
 export default function WarehousePage() {
   const { hasPermission } = useAuth();
+  const toast = useToast();
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [summaries, setSummaries] = useState<Record<string, Summary>>({});
   const [selectedId, setSelectedId] = useState("");
@@ -44,7 +45,7 @@ export default function WarehousePage() {
   const [keepers, setKeepers] = useState<CatalogOption[]>([]);
   const canManage = hasPermission("warehouses.manage");
 
-  async function load() {
+  const load = useCallback(async () => {
     try {
       setState("loading");
       const result = await apiFetch<{ data: Warehouse[] }>("/api/warehouses");
@@ -74,10 +75,12 @@ export default function WarehousePage() {
     } catch {
       setState("error");
     }
-  }
+  }, []);
+
   useEffect(() => {
     void load();
-  }, []);
+  }, [load]);
+
   useEffect(() => {
     if (selectedId)
       window.localStorage.setItem("pmqltb:selectedWarehouse", selectedId);
@@ -105,6 +108,7 @@ export default function WarehousePage() {
             String(form.get("managerKeeperId") ?? "").trim() || undefined,
         }),
       });
+      toast.success("Đã tạo kho mới");
       setShowCreate(false);
       await load();
       setSelectedId(result.data._id);
@@ -120,6 +124,7 @@ export default function WarehousePage() {
   async function updateWarehouse(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedId) return;
+    setFormError("");
     const form = new FormData(event.currentTarget);
     try {
       setSaving(true);
@@ -132,6 +137,7 @@ export default function WarehousePage() {
           description: String(form.get("description") ?? "").trim(),
         }),
       });
+      toast.success("Đã cập nhật thông tin kho");
       setShowEdit(false);
       await load();
     } catch (error) {
@@ -148,167 +154,133 @@ export default function WarehousePage() {
       Object.values(summaries).reduce(
         (value, item) => ({
           devices: value.devices + item.devices.total,
-          quantity: value.quantity + item.parts.quantity,
-          low: value.low + item.parts.low + item.parts.out,
         }),
-        { devices: 0, quantity: 0, low: 0 },
+        { devices: 0 },
       ),
     [summaries],
   );
-  if (state === "loading")
+
+  if (state === "loading") {
     return (
-      <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Loader2 className="h-4 w-4 animate-spin" />
-        Đang tải kho...
-      </p>
-    );
-  if (state === "error")
-    return (
-      <div className="rounded-lg bg-red-50 p-4 text-red-700">
-        <p>Không thể tải dữ liệu kho.</p>
-        <Button className="mt-3" variant="outline" onClick={() => void load()}>
-          Thử lại
-        </Button>
+      <div className="space-y-5">
+        <CardSkeleton count={2} />
+        <TableSkeleton rows={6} cols={5} />
       </div>
     );
+  }
+
+  if (state === "error") {
+    return (
+      <ErrorState
+        title="Không thể tải dữ liệu kho"
+        description="Vui lòng kiểm tra kết nối và thử lại."
+        onRetry={() => void load()}
+      />
+    );
+  }
+
+  const activeWarehouse = warehouses.find((item) => item._id === selectedId);
+
   return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Kho</h1>
-          <p className="text-sm text-muted-foreground">
-            Theo dõi thiết bị, linh kiện và giao dịch của từng kho.
-          </p>
-        </div>
-        {canManage && (
-          <Button onClick={() => setShowCreate((value) => !value)}>
-            <Plus />
-            Thêm kho
-          </Button>
-        )}
-      </header>
-      {showCreate && canManage && (
-        <form
-          onSubmit={createWarehouse}
-          className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-2"
-        >
-          <h2 className="font-semibold sm:col-span-2">Thêm kho mới</h2>
-          <Input name="name" label="Tên kho *" required maxLength={150} />
-          <Input name="address" label="Vị trí" maxLength={300} />
-          <Select
-            name="managerKeeperId"
-            label="Người phụ trách"
-            placeholder="-- Không chọn --"
-            options={keepers}
-          />
-          <Textarea name="description" label="Mô tả" maxLength={500} />
-          <div className="flex gap-2 sm:col-span-2">
-            <Button disabled={saving}>
-              {saving && <Loader2 className="animate-spin" />}Lưu kho
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setShowCreate(false)}
-            >
-              Hủy
-            </Button>
+    <div className="space-y-5">
+      <PageHeader
+        title="Kho thiết bị IT"
+        description="Quản lý tồn kho, vị trí lưu trữ và lịch sử giao dịch của từng kho"
+        actions={
+          <div className="flex flex-wrap gap-2">
+            {selectedId && canManage && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setFormError("");
+                  setShowEdit(true);
+                }}
+              >
+                <Edit3 className="h-4 w-4" />
+                Sửa kho hiện tại
+              </Button>
+            )}
+            {canManage && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setFormError("");
+                  setShowCreate(true);
+                }}
+              >
+                <Plus className="h-4 w-4" />
+                Thêm kho mới
+              </Button>
+            )}
           </div>
-          {formError && (
-            <p className="text-sm text-red-700 sm:col-span-2">{formError}</p>
-          )}
-        </form>
-      )}
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {(
-          [
-            ["Tổng số kho", warehouses.length, WarehouseIcon],
-            ["Thiết bị trong kho", totals.devices, Package],
-            ["Tồn linh kiện", totals.quantity, Boxes],
-            ["Hàng sắp hết", totals.low, AlertTriangle],
-          ] as const
-        ).map(([label, value, Icon]) => (
-          <div key={String(label)} className="rounded-xl border bg-card p-4">
-            <Icon className="mb-2 h-5 w-5 text-primary" />
-            <p className="text-sm text-muted-foreground">{String(label)}</p>
-            <p className="text-2xl font-bold tabular-nums">
-              {Number(value).toLocaleString("vi-VN")}
-            </p>
-          </div>
-        ))}
+        }
+      />
+
+      <section className="grid gap-4 sm:grid-cols-2">
+        <Card>
+          <CardContent className="flex items-center gap-4 p-4">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-[#2563EB]">
+              <WarehouseIcon className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="text-xs font-medium text-[#64748B]">Tổng số kho</p>
+              <p className="text-2xl font-bold tabular-nums text-[#1E293B]">
+                {warehouses.length.toLocaleString("vi-VN")}
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="flex items-center gap-4 p-4">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+              <Package className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="text-xs font-medium text-[#64748B]">
+                Tổng thiết bị đang quản lý tại kho
+              </p>
+              <p className="text-2xl font-bold tabular-nums text-[#1E293B]">
+                {totals.devices.toLocaleString("vi-VN")}
+              </p>
+            </div>
+          </CardContent>
+        </Card>
       </section>
-      {warehouses.length > 1 && (
-        <section className="space-y-2">
-          <p className="text-sm font-medium">Kho đang xem</p>
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {warehouses.map((warehouse) => (
+
+      {warehouses.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {warehouses.map((warehouse) => {
+            const active = selectedId === warehouse._id;
+            return (
               <button
+                type="button"
                 key={warehouse._id}
                 onClick={() => setSelectedId(warehouse._id)}
-                className={`whitespace-nowrap rounded-lg border px-4 py-2 text-sm font-medium ${selectedId === warehouse._id ? "border-primary bg-primary/10 text-primary" : "bg-card hover:bg-muted"}`}
+                className={cn(
+                  "rounded-xl border px-4 py-2 text-sm font-medium transition-colors",
+                  active
+                    ? "border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]"
+                    : "border-[#E2E8F0] bg-white text-[#475569] hover:bg-slate-50",
+                )}
               >
                 {warehouse.name}
               </button>
-            ))}
-          </div>
-        </section>
-      )}
-      {selectedId && canManage && !showEdit && (
-        <div className="flex justify-end">
-          <Button variant="outline" onClick={() => setShowEdit(true)}>
-            Sửa thông tin kho
-          </Button>
+            );
+          })}
         </div>
       )}
-      {showEdit &&
-        (() => {
-          const warehouse = warehouses.find((item) => item._id === selectedId);
-          return warehouse ? (
-            <form
-              onSubmit={updateWarehouse}
-              className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-2"
-            >
-              <h2 className="font-semibold sm:col-span-2">Sửa thông tin kho</h2>
-              <Input
-                name="name"
-                label="Tên kho *"
-                required
-                defaultValue={warehouse.name}
-              />
-              <Input
-                name="address"
-                label="Vị trí"
-                defaultValue={warehouse.address ?? ""}
-              />
-              <Select
-                name="managerKeeperId"
-                label="Người phụ trách"
-                placeholder="-- Không chọn --"
-                options={keepers}
-                defaultValue={warehouse.managerKeeperId?._id ?? ""}
-              />
-              <Textarea
-                name="description"
-                label="Mô tả"
-                defaultValue={warehouse.description ?? ""}
-              />
-              <div className="flex gap-2 sm:col-span-2">
-                <Button disabled={saving}>Lưu thay đổi</Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setShowEdit(false)}
-                >
-                  Hủy
-                </Button>
-              </div>
-            </form>
-          ) : null;
-        })()}
+
       {!warehouses.length ? (
-        <p className="rounded-xl border border-dashed p-10 text-center text-muted-foreground">
-          Chưa có kho nào.
-        </p>
+        <EmptyState
+          icon={<WarehouseIcon className="h-6 w-6" />}
+          title="Chưa có kho nào trong hệ thống"
+          action={
+            canManage
+              ? { label: "Thêm kho đầu tiên", onClick: () => setShowCreate(true) }
+              : undefined
+          }
+        />
       ) : (
         selectedId && (
           <WarehouseSelectionProvider key={selectedId} warehouseId={selectedId}>
@@ -316,6 +288,104 @@ export default function WarehousePage() {
           </WarehouseSelectionProvider>
         )
       )}
+
+      {/* Modal tạo kho */}
+      <Dialog
+        open={showCreate}
+        onOpenChange={setShowCreate}
+        title="Thêm kho thiết bị mới"
+      >
+        <form onSubmit={createWarehouse} className="grid gap-4 sm:grid-cols-2">
+          {formError && (
+            <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 sm:col-span-2">
+              {formError}
+            </p>
+          )}
+          <Input name="name" label="Tên kho *" required maxLength={150} />
+          <Input name="address" label="Địa chỉ / Vị trí" maxLength={300} />
+          <Select
+            name="managerKeeperId"
+            label="Người phụ trách"
+            placeholder="-- Không chọn --"
+            options={keepers}
+            wrapperClassName="sm:col-span-2"
+          />
+          <Textarea
+            name="description"
+            label="Mô tả"
+            maxLength={500}
+            wrapperClassName="sm:col-span-2"
+          />
+          <div className="flex justify-end gap-2 border-t border-[#E2E8F0] pt-4 sm:col-span-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving}
+              onClick={() => setShowCreate(false)}
+            >
+              Hủy
+            </Button>
+            <Button type="submit" loading={saving}>
+              Lưu kho
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Modal sửa kho */}
+      <Dialog
+        open={showEdit && Boolean(activeWarehouse)}
+        onOpenChange={setShowEdit}
+        title="Cập nhật thông tin kho"
+      >
+        {activeWarehouse && (
+          <form onSubmit={updateWarehouse} className="grid gap-4 sm:grid-cols-2">
+            {formError && (
+              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 sm:col-span-2">
+                {formError}
+              </p>
+            )}
+            <Input
+              name="name"
+              label="Tên kho *"
+              required
+              defaultValue={activeWarehouse.name}
+            />
+            <Input
+              name="address"
+              label="Địa chỉ / Vị trí"
+              defaultValue={activeWarehouse.address ?? ""}
+            />
+            <Select
+              name="managerKeeperId"
+              label="Người phụ trách"
+              placeholder="-- Không chọn --"
+              options={keepers}
+              defaultValue={activeWarehouse.managerKeeperId?._id ?? ""}
+              wrapperClassName="sm:col-span-2"
+            />
+            <Textarea
+              name="description"
+              label="Mô tả"
+              defaultValue={activeWarehouse.description ?? ""}
+              wrapperClassName="sm:col-span-2"
+            />
+            <div className="flex justify-end gap-2 border-t border-[#E2E8F0] pt-4 sm:col-span-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving}
+                onClick={() => setShowEdit(false)}
+              >
+                Hủy
+              </Button>
+              <Button type="submit" loading={saving}>
+                Lưu thay đổi
+              </Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
     </div>
   );
 }

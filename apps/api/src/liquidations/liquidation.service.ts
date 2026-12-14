@@ -120,7 +120,7 @@ export class LiquidationService {
   async eligible(warehouseId?: string) {
     const deviceFilter: Record<string, unknown> = {
       isActive: true,
-      usageStatus: "IN_STOCK",
+      usageStatus: "CHUA_SU_DUNG",
     };
     if (warehouseId) deviceFilter.warehouseId = warehouseId;
     const [devices, balances, serials, repairs] = await Promise.all([
@@ -200,7 +200,7 @@ export class LiquidationService {
       )
         throw new ConflictException({ code: "LIQUIDATION_DEVICE_INVALID" });
       let repairId: Types.ObjectId | undefined;
-      if (device.usageStatus === "REPAIRING" && line.repairId) {
+      if (device.usageStatus === "DANG_SUA_CHUA" && line.repairId) {
         const repair = await this.repairs
           .findOne({
             _id: line.repairId,
@@ -212,7 +212,7 @@ export class LiquidationService {
         if (!repair)
           throw new ConflictException({ code: "LIQUIDATION_REPAIR_INVALID" });
         repairId = repair._id;
-      } else if (device.usageStatus !== "IN_STOCK")
+      } else if (device.usageStatus !== "CHUA_SU_DUNG")
         throw new ConflictException({ code: "LIQUIDATION_DEVICE_INVALID" });
       const model =
         typeof device.modelId === "object"
@@ -591,7 +591,7 @@ export class LiquidationService {
     session: ClientSession,
   ) {
     if (line.kind === "DEVICE" && line.deviceId) {
-      const statuses = line.repairId ? ["REPAIRING"] : ["IN_STOCK"];
+      const statuses = line.repairId ? ["DANG_SUA_CHUA"] : ["CHUA_SU_DUNG"];
       const changed = await this.devices.updateOne(
         {
           _id: line.deviceId,

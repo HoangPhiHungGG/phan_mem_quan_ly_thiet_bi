@@ -13,11 +13,8 @@ type CatalogType =
   | "keepers"
   | "suppliers"
   | "device-types"
-  | "component-types"
-  | "units"
   | "item-models"
-  | "device-models"
-  | "component-models";
+  | "device-models";
 
 const LABELS: Record<CatalogType, string> = {
   departments: "bộ phận",
@@ -26,11 +23,8 @@ const LABELS: Record<CatalogType, string> = {
   keepers: "người giữ",
   suppliers: "nhà cung cấp",
   "device-types": "loại thiết bị",
-  "component-types": "loại linh kiện",
-  units: "đơn vị tính",
   "item-models": "mã hàng / model",
   "device-models": "model thiết bị",
-  "component-models": "model linh kiện",
 };
 
 export function CatalogCombobox({
@@ -94,12 +88,10 @@ export function CatalogCombobox({
       name: text("name"),
       description: text("description"),
     };
-    if (["item-models", "device-models", "component-models"].includes(type))
+    if (["item-models", "device-models"].includes(type))
       body.manufacturer = text("manufacturer");
     if (["item-models", "device-models"].includes(type))
       body.deviceTypeId = context.deviceTypeId;
-    if (type === "component-models")
-      body.componentTypeId = context.componentTypeId;
     if (type === "locations") body.warehouseId = context.warehouseId;
     if (type === "warehouses") body.departmentId = context.departmentId;
     if (type === "keepers") body.departmentId = context.departmentId;
@@ -119,8 +111,6 @@ export function CatalogCombobox({
         deviceTypeId: ["item-models", "device-models"].includes(type)
           ? context.deviceTypeId
           : undefined,
-        componentTypeId:
-          type === "component-models" ? context.componentTypeId : undefined,
         warehouseId: type === "locations" ? context.warehouseId : undefined,
       };
       onCreated(option);

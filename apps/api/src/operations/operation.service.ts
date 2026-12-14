@@ -76,6 +76,10 @@ export class OperationService {
     const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
     const filter: Record<string, unknown> = {};
     if (query.type) filter.type = query.type;
+    if (query.deviceId) {
+      this.validateId(query.deviceId);
+      filter["lines.deviceId"] = query.deviceId;
+    }
     if (query.status)
       filter.status =
         query.type === "ISSUE" && query.status === "PENDING"
@@ -625,7 +629,9 @@ export class OperationService {
       return;
     }
     const sourceStates =
-      op.type === "RECOVERY" ? ["IN_USE", "LENT"] : ["IN_STOCK"];
+      op.type === "RECOVERY"
+        ? ["IN_USE", "LENT", "DANG_SU_DUNG", "DANG_CHO_MUON"]
+        : ["IN_STOCK", "CHUA_SU_DUNG"];
     const filter: Record<string, unknown> = {
       _id: line.deviceId,
       usageStatus: { $in: sourceStates },
@@ -698,7 +704,7 @@ export class OperationService {
           {
             _id: line.deviceId,
             warehouseId: op.sourceWarehouseId,
-            usageStatus: "IN_STOCK",
+            usageStatus: { $in: ["IN_STOCK", "CHUA_SU_DUNG"] },
             isActive: true,
           },
           { $set: { usageStatus: "IN_TRANSIT" } },
@@ -933,7 +939,7 @@ export class OperationService {
             .exists({
               _id: line.deviceId,
               warehouseId: input.sourceWarehouseId,
-              usageStatus: "IN_STOCK",
+              usageStatus: { $in: ["IN_STOCK", "CHUA_SU_DUNG"] },
               techCondition: { $ne: "BROKEN" },
               keeperId: null,
               isActive: true,
@@ -977,7 +983,7 @@ export class OperationService {
     })
       .format(new Date())
       .replace(/-/g, "");
-    const prefix = `ISSUE-${today}-`;
+    const prefix = `XUẤT-${today}-`;
     // Bootstrap from existing codes; an atomic, persistent counter handles concurrent requests and deletions.
     const existing = await this.operations
       .find({ code: new RegExp(`^${prefix}`) })

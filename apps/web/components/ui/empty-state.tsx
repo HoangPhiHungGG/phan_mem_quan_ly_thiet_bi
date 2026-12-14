@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, PackageIcon } from "lucide-react";
+import { AlertTriangle, ChevronRight, PackageIcon, RefreshCw } from "lucide-react";
 import { Button } from "./button";
 import { cn } from "@/lib/utils";
 
@@ -32,26 +32,22 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        "mx-auto flex max-w-lg flex-col items-center justify-center rounded-lg border bg-card p-6 text-center shadow-sm",
+        "flex flex-col items-center justify-center rounded-xl border border-[#E2E8F0] bg-white p-8 text-center",
         className,
       )}
     >
-      {icon ? (
-        <div className="mb-4 rounded-full bg-muted p-3">{icon}</div>
-      ) : (
-        <div className="mb-4 rounded-full bg-muted p-3">
-          <PackageIcon className="h-8 w-8 text-muted-foreground" />
-        </div>
-      )}
+      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-[#64748B]">
+        {icon ?? <PackageIcon className="h-6 w-6" />}
+      </div>
 
-      <h3 className="text-base font-semibold text-foreground">{title}</h3>
+      <h3 className="text-sm font-semibold text-[#1E293B]">{title}</h3>
 
       {description && (
-        <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+        <p className="mt-1 max-w-md text-xs text-[#64748B]">{description}</p>
       )}
 
       {showNotImplemented && (
-        <p className="mt-2 text-xs text-muted-foreground">
+        <p className="mt-2 text-xs text-[#64748B]">
           Chức năng này sẽ được triển khai trong các bước tiếp theo.
         </p>
       )}
@@ -72,6 +68,46 @@ export function EmptyState({
           ) : (
             action.label
           )}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+export function ErrorState({
+  title = "Không thể tải dữ liệu",
+  description = "Đã xảy ra lỗi khi kết nối máy chủ. Vui lòng thử lại.",
+  onRetry,
+  className,
+}: {
+  title?: string;
+  description?: string;
+  onRetry?: () => void;
+  className?: string;
+}) {
+  return (
+    <div
+      role="alert"
+      className={cn(
+        "flex flex-col items-center justify-center rounded-xl border border-red-200 bg-red-50/40 p-8 text-center",
+        className,
+      )}
+    >
+      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-red-100 text-red-600">
+        <AlertTriangle className="h-6 w-6" />
+      </div>
+      <h3 className="text-sm font-semibold text-[#1E293B]">{title}</h3>
+      <p className="mt-1 max-w-md text-xs text-[#64748B]">{description}</p>
+      {onRetry && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mt-4"
+          onClick={onRetry}
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          Thử lại
         </Button>
       )}
     </div>

@@ -180,6 +180,8 @@ function LineTable({ row }: { row: Row }) {
 
 export function RecoveryPage() {
   const { hasPermission } = useAuth();
+  const [requestedDeviceId, setRequestedDeviceId] = useState("");
+  const [prefilledDeviceId, setPrefilledDeviceId] = useState("");
   const [rows, setRows] = useState<Row[]>([]);
   const [warehouses, setWarehouses] = useState<CatalogOption[]>([]);
   const [show, setShow] = useState(false);
@@ -239,16 +241,22 @@ export function RecoveryPage() {
   }, []);
 
   useEffect(() => {
+    setRequestedDeviceId(
+      new URLSearchParams(window.location.search).get("deviceId") ?? "",
+    );
+  }, []);
+
+  useEffect(() => {
     void load();
     void loadIssues();
     void loadCatalogOptions("warehouses").then(setWarehouses);
   }, [load, loadIssues]);
 
-  const loadRecoverableItems = useCallback(async (issueId: string) => {
+  const loadRecoverableItems = useCallback(async (issueId: string, preselectDeviceId?: string) => {
     if (!issueId) {
       setSelectedIssue(null);
       setFormLines([]);
-      return;
+      return false;
     }
     try {
       const response = await apiFetch<
@@ -286,8 +294,22 @@ export function RecoveryPage() {
         partCode: item.partCode,
       }));
       setFormLines(lines);
-      setSelectedKeys(new Set());
+      setSelectedKeys(
+        new Set(
+          preselectDeviceId
+            ? lines
+                .filter((line) => line.deviceId === preselectDeviceId)
+                .map((line) => line.key)
+            : [],
+        ),
+      );
       setError("");
+      return preselectDeviceId
+        ? lines.some(
+            (line) =>
+              line.deviceId === preselectDeviceId && line.quantity > 0,
+          )
+        : true;
     } catch (e) {
       setError(
         e instanceof Error
@@ -296,8 +318,47 @@ export function RecoveryPage() {
       );
       setSelectedIssue(null);
       setFormLines([]);
+      return false;
     }
   }, []);
+
+  useEffect(() => {
+    if (
+      !canManage ||
+      !requestedDeviceId ||
+      requestedDeviceId === prefilledDeviceId ||
+      issues.length === 0
+    )
+      return;
+    const matchingIssues = issues.filter((candidate) =>
+      candidate.lines.some((line) => {
+        const deviceId =
+          typeof line.deviceId === "string"
+            ? line.deviceId
+            : line.deviceId?._id;
+        return deviceId === requestedDeviceId;
+      }),
+    );
+    setPrefilledDeviceId(requestedDeviceId);
+    if (matchingIssues.length === 0) {
+      setError("Không tìm thấy phiếu cấp phát đã hoàn tất cho thiết bị này.");
+      return;
+    }
+    void (async () => {
+      for (const issue of matchingIssues) {
+        setForm({ ...emptyForm(), issueId: issue._id });
+        const hasRecoverableDevice = await loadRecoverableItems(
+          issue._id,
+          requestedDeviceId,
+        );
+        if (hasRecoverableDevice) {
+          setShow(true);
+          return;
+        }
+      }
+      setError("Thiết bị này không còn dòng nào có thể thu hồi.");
+    })();
+  }, [canManage, issues, loadRecoverableItems, prefilledDeviceId, requestedDeviceId]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();

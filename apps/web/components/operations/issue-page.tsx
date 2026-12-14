@@ -18,8 +18,8 @@ import { apiFetch, apiFetchAllPages } from "@/lib/api";
 import { loadCatalogOptions, CatalogOption, formatDate } from "@/lib/catalogs";
 
 type Ref = { _id: string; name?: string; displayName?: string; code?: string };
-type Device = Ref & { assetCode: string; serial?: string; modelId?: Ref };
-type Part = Ref & { unitId?: Ref; isActive?: boolean; trackingMode?: string };
+type Device = Ref & { assetCode: string; serial?: string; modelId?: Ref; warehouseId?: Ref | string };
+type Part = Ref & { unitId?: Ref };
 type Line = {
   kind: "DEVICE" | "PART";
   deviceId?: Device;
@@ -50,9 +50,8 @@ type Row = {
 };
 type FormLine = {
   key: string;
-  kind: "DEVICE" | "PART";
+  kind: "DEVICE";
   deviceId: string;
-  partId: string;
   quantity: number;
   handoverCondition: string;
   note: string;
@@ -87,7 +86,6 @@ const newLine = (): FormLine => ({
   key: crypto.randomUUID(),
   kind: "DEVICE",
   deviceId: "",
-  partId: "",
   quantity: 1,
   handoverCondition: "GOOD",
   note: "",
@@ -159,6 +157,8 @@ function LineTable({ row }: { row: Row }) {
 
 export function IssuePage() {
   const { hasPermission } = useAuth();
+  const [requestedDeviceId, setRequestedDeviceId] = useState("");
+  const [requestedWarehouseId, setRequestedWarehouseId] = useState("");
   const canManage = hasPermission("operations.manage");
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
@@ -173,17 +173,13 @@ export function IssuePage() {
   const [keepers, setKeepers] = useState<CatalogOption[]>([]);
   const [departments, setDepartments] = useState<CatalogOption[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
-  const [stock, setStock] = useState<{ partId: Part; quantity: number }[]>([]);
   const [deviceLoading, setDeviceLoading] = useState(false);
-  const [partLoading, setPartLoading] = useState(false);
   const [deviceError, setDeviceError] = useState("");
-  const [partError, setPartError] = useState("");
   const [validationAttempted, setValidationAttempted] = useState(false);
   const needsDevices = lines.some((line) => line.kind === "DEVICE");
-  const needsParts = lines.some((line) => line.kind === "PART");
-  const stockLoading =
-    (needsDevices && deviceLoading) || (needsParts && partLoading);
+  const stockLoading = needsDevices && deviceLoading;
   const [stockVersion, setStockVersion] = useState(0);
+  const [prefilledDeviceId, setPrefilledDeviceId] = useState("");
   const [detail, setDetail] = useState<Row | null>(null);
   const [confirm, setConfirm] = useState<{
     row: Row;
@@ -193,6 +189,11 @@ export function IssuePage() {
   const [totalPages, setTotalPages] = useState(1);
   const report = (e: unknown) =>
     setError(e instanceof Error ? e.message : "Không thể thực hiện yêu cầu.");
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    setRequestedDeviceId(params.get("deviceId") ?? "");
+    setRequestedWarehouseId(params.get("warehouseId") ?? "");
+  }, []);
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -212,6 +213,39 @@ export function IssuePage() {
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    if (
+      !canManage ||
+      !requestedDeviceId ||
+      prefilledDeviceId === requestedDeviceId
+    )
+      return;
+    setPrefilledDeviceId(requestedDeviceId);
+    void apiFetch<{ data: Device }>(`/api/devices/${requestedDeviceId}`)
+      .then(({ data }) => {
+        const warehouseId =
+          requestedWarehouseId ||
+          (typeof data.warehouseId === "string"
+            ? data.warehouseId
+            : (data.warehouseId?._id ?? ""));
+        if (!warehouseId) {
+          setError("Thiết bị chưa được gán kho; không thể mở phiếu cấp phát.");
+          return;
+        }
+        setEditing(null);
+        setValidationAttempted(false);
+        setForm({ ...emptyForm(), sourceWarehouseId: warehouseId });
+        setLines([{ ...newLine(), deviceId: requestedDeviceId }]);
+        setShowForm(true);
+      })
+      .catch((reason: unknown) =>
+        setError(
+          reason instanceof Error
+            ? reason.message
+            : "Không thể tải thiết bị để cấp phát.",
+        ),
+      );
+  }, [canManage, prefilledDeviceId, requestedDeviceId, requestedWarehouseId]);
   useEffect(() => {
     if (!canManage) return;
     void Promise.all([
@@ -261,68 +295,19 @@ export function IssuePage() {
       controller.abort();
     };
   }, [form.sourceWarehouseId, showForm, stockVersion, needsDevices]);
-  useEffect(() => {
-    const controller = new AbortController();
-    let cancelled = false;
-    setStock([]);
-    setPartError("");
-    setPartLoading(false);
-    if (!form.sourceWarehouseId || !showForm || !needsParts) return;
-    setPartLoading(true);
-    const timer = window.setTimeout(() => controller.abort(), 15000);
-    void apiFetch<{ data: { partId: Part | null; quantity: number }[] }>(
-      `/api/inventory?warehouseId=${form.sourceWarehouseId}`,
-      { signal: controller.signal },
-    )
-      .then((result) => {
-        if (!cancelled)
-          setStock(
-            result.data.filter(
-              (item): item is { partId: Part; quantity: number } =>
-                !!item.partId &&
-                item.partId.isActive !== false &&
-                item.quantity > 0,
-            ),
-          );
-      })
-      .catch(() => {
-        if (!cancelled)
-          setPartError("Không thể tải danh sách linh kiện. Vui lòng thử lại.");
-      })
-      .finally(() => {
-        window.clearTimeout(timer);
-        if (!cancelled) setPartLoading(false);
-      });
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [form.sourceWarehouseId, showForm, stockVersion, needsParts]);
   function lineError(line: FormLine): string {
-    if (!(line.kind === "DEVICE" ? line.deviceId : line.partId))
-      return "Vui lòng chọn thiết bị hoặc linh kiện cho dòng này.";
+    if (!line.deviceId) return "Vui lòng chọn thiết bị cho dòng này.";
     if (!Number.isInteger(line.quantity) || line.quantity < 1)
       return "Số lượng phải là số nguyên lớn hơn 0.";
     if (!line.handoverCondition) return "Vui lòng chọn tình trạng khi giao.";
-    if (line.kind === "DEVICE") {
-      if (!devices.some((device) => device._id === line.deviceId))
-        return "Thiết bị không còn khả dụng. Vui lòng chọn lại.";
-      if (
-        lines.some(
-          (other) => other.key !== line.key && other.deviceId === line.deviceId,
-        )
+    if (!devices.some((device) => device._id === line.deviceId))
+      return "Thiết bị không còn khả dụng. Vui lòng chọn lại.";
+    if (
+      lines.some(
+        (other) => other.key !== line.key && other.deviceId === line.deviceId,
       )
-        return "Thiết bị đã được chọn ở dòng khác.";
-    } else {
-      const available =
-        stock.find((item) => item.partId._id === line.partId)?.quantity ?? 0;
-      const total = lines
-        .filter((item) => item.kind === "PART" && item.partId === line.partId)
-        .reduce((sum, item) => sum + item.quantity, 0);
-      if (total > available)
-        return "Số lượng cấp phát vượt quá tồn kho hiện tại.";
-    }
+    )
+      return "Thiết bị đã được chọn ở dòng khác.";
     return "";
   }
   function reset() {
@@ -349,6 +334,8 @@ export function IssuePage() {
         return;
       }
       if (!pending(fresh)) throw new Error("Chỉ được sửa phiếu chưa hoàn tất.");
+      if (fresh.lines.some((line) => line.kind !== "DEVICE"))
+        throw new Error("Phiếu cũ có dòng không phải thiết bị nên chỉ xem được.");
       setValidationAttempted(false);
       setEditing(fresh);
       setForm({
@@ -362,9 +349,8 @@ export function IssuePage() {
       setLines(
         fresh.lines.map((line) => ({
           key: crypto.randomUUID(),
-          kind: line.kind,
+          kind: "DEVICE",
           deviceId: line.deviceId?._id ?? "",
-          partId: line.partId?._id ?? "",
           quantity: line.quantity,
           handoverCondition: line.handoverCondition ?? "GOOD",
           note: line.note ?? "",
@@ -386,8 +372,7 @@ export function IssuePage() {
     setValidationAttempted(true);
     if (
       stockLoading ||
-      (needsDevices && deviceError) ||
-      (needsParts && partError)
+      (needsDevices && deviceError)
     ) {
       setError("Vui lòng tải lại danh sách trước khi lưu.");
       return;
@@ -398,7 +383,6 @@ export function IssuePage() {
       return;
     }
     const selectedDevices = new Set<string>();
-    const totals = new Map<string, number>();
     for (const line of lines) {
       if (!Number.isInteger(line.quantity) || line.quantity < 1) {
         setError("Số lượng phải là số nguyên lớn hơn 0.");
@@ -413,16 +397,8 @@ export function IssuePage() {
           return;
         }
         selectedDevices.add(line.deviceId);
-      } else
-        totals.set(line.partId, (totals.get(line.partId) ?? 0) + line.quantity);
-    }
-    for (const [id, quantity] of totals)
-      if (
-        quantity > (stock.find((item) => item.partId._id === id)?.quantity ?? 0)
-      ) {
-        setError("Tổng số lượng linh kiện vượt tồn kho.");
-        return;
       }
+    }
     setBusy(true);
     try {
       await apiFetch(
@@ -436,8 +412,7 @@ export function IssuePage() {
             lines: lines.map((line) => ({
               kind: line.kind,
               deviceId: line.kind === "DEVICE" ? line.deviceId : undefined,
-              partId: line.kind === "PART" ? line.partId : undefined,
-              quantity: line.kind === "DEVICE" ? 1 : line.quantity,
+              quantity: 1,
               handoverCondition: line.handoverCondition,
               note: line.note.trim() || undefined,
             })),
@@ -562,7 +537,7 @@ export function IssuePage() {
                 label="Mã phiếu *"
                 value={
                   editing?.code ??
-                  "Hệ thống tự sinh khi lưu (ISSUE-YYYYMMDD-NNN)"
+                  "Hệ thống tự sinh khi lưu (XUẤT-YYYYMMDD-NNN)"
                 }
                 readOnly
               />
@@ -584,12 +559,10 @@ export function IssuePage() {
                 onChange={(e) => {
                   setForm({ ...form, sourceWarehouseId: e.target.value });
                   setDevices([]);
-                  setStock([]);
                   setLines((current) =>
                     current.map((line) => ({
                       ...line,
                       deviceId: "",
-                      partId: "",
                       quantity: 1,
                     })),
                   );
@@ -636,16 +609,14 @@ export function IssuePage() {
                 onChange={(e) => setForm({ ...form, note: e.target.value })}
               />
             </div>
-            <h3 className="font-semibold">
-              Danh sách thiết bị / linh kiện cấp phát
-            </h3>
-            {(deviceError || partError) && (
+            <h3 className="font-semibold">Danh sách thiết bị cấp phát</h3>
+            {deviceError && (
               <div
                 role="alert"
                 className="rounded border border-destructive p-3 text-sm text-destructive"
               >
                 {deviceError && <p>{deviceError}</p>}
-                {partError && <p>{partError}</p>}
+                <p>{deviceError}</p>
                 <Button
                   type="button"
                   variant="outline"
@@ -657,40 +628,19 @@ export function IssuePage() {
             )}
             {lines.map((line, index) => {
               const device = devices.find((d) => d._id === line.deviceId);
-              const part = stock.find((s) => s.partId._id === line.partId);
-              const available =
-                line.kind === "DEVICE"
-                  ? devices.some((d) => d._id === line.deviceId)
-                  : stock.some((s) => s.partId._id === line.partId);
-              const itemLoading =
-                line.kind === "DEVICE" ? deviceLoading : partLoading;
-              const itemError =
-                line.kind === "DEVICE" ? deviceError : partError;
-              const choices =
-                line.kind === "DEVICE"
-                  ? devices.filter(
-                      (d) =>
-                        d._id === line.deviceId ||
-                        !lines.some((other) => other.deviceId === d._id),
-                    )
-                  : stock;
               const placeholder = !form.sourceWarehouseId
                 ? "Vui lòng chọn kho trước"
-                : itemLoading
-                  ? line.kind === "DEVICE"
-                    ? "Đang tải thiết bị..."
-                    : "Đang tải linh kiện..."
-                  : itemError
+                : deviceLoading
+                  ? "Đang tải thiết bị..."
+                  : deviceError
                     ? "Không thể tải danh sách. Vui lòng thử lại."
-                    : !choices.length
-                      ? line.kind === "DEVICE"
-                        ? "Không có thiết bị khả dụng trong kho này"
-                        : "Không có linh kiện còn tồn trong kho này"
-                      : "Chọn thiết bị / linh kiện";
+                    : !devices.length
+                      ? "Không có thiết bị khả dụng trong kho này"
+                      : "Chọn thiết bị";
               const rowError =
-                (validationAttempted || line.deviceId || line.partId) &&
-                !itemLoading &&
-                !itemError
+                (validationAttempted || line.deviceId) &&
+                !deviceLoading &&
+                !deviceError
                   ? lineError(line)
                   : "";
               return (
@@ -699,87 +649,50 @@ export function IssuePage() {
                   className="grid gap-3 rounded border p-3 md:grid-cols-4"
                 >
                   <Select
-                    label={`Dòng ${index + 1} · Loại`}
-                    value={line.kind}
-                    options={[
-                      { value: "DEVICE", label: "Thiết bị" },
-                      { value: "PART", label: "Linh kiện" },
-                    ]}
-                    onChange={(e) =>
-                      changeLine(line.key, {
-                        kind: e.target.value as FormLine["kind"],
-                        deviceId: "",
-                        partId: "",
-                        quantity: 1,
-                      })
-                    }
-                  />
-                  <Select
-                    label="Thiết bị / linh kiện *"
+                    label={`Dòng ${index + 1} · Thiết bị *`}
                     required
-                    disabled={!form.sourceWarehouseId || !line.kind}
-                    aria-busy={itemLoading}
+                    disabled={!form.sourceWarehouseId}
+                    aria-busy={deviceLoading}
                     aria-invalid={!!rowError}
                     aria-describedby={
                       rowError ? `issue-line-${line.key}` : undefined
                     }
                     placeholder={placeholder}
                     onInvalid={() => setValidationAttempted(true)}
-                    value={line.kind === "DEVICE" ? line.deviceId : line.partId}
+                    value={line.deviceId}
                     options={[
-                      ...(!available && (line.deviceId || line.partId)
+                      ...(!devices.some((d) => d._id === line.deviceId) && line.deviceId
                         ? [
                             {
-                              value: line.deviceId || line.partId,
+                              value: line.deviceId,
                               label: "Không còn khả dụng — chọn lại",
                             },
                           ]
                         : []),
-                      ...(line.kind === "DEVICE"
-                        ? devices
-                            .filter(
-                              (d) =>
-                                d._id === line.deviceId ||
-                                !lines.some(
-                                  (other) => other.deviceId === d._id,
-                                ),
-                            )
-                            .map((d) => ({
-                              value: d._id,
-                              label: `${d.modelId?.name ?? "Thiết bị"} - ${d.assetCode}${d.serial ? ` - ${d.serial}` : ""}`,
-                            }))
-                        : stock.map((s) => ({
-                            value: s.partId._id,
-                            label: `${s.partId.name} - Tồn: ${s.quantity} ${s.partId.unitId?.name ?? ""} (${s.partId.code})`,
-                          }))),
+                      ...devices
+                        .filter(
+                          (d) =>
+                            d._id === line.deviceId ||
+                            !lines.some((other) => other.deviceId === d._id),
+                        )
+                        .map((d) => ({
+                          value: d._id,
+                          label: `${d.modelId?.name ?? "Thiết bị"} - ${d.assetCode}${d.serial ? ` - ${d.serial}` : ""}`,
+                        })),
                     ]}
                     onChange={(e) =>
-                      changeLine(
-                        line.key,
-                        line.kind === "DEVICE"
-                          ? {
-                              deviceId: e.target.value,
-                              partId: "",
-                              quantity: 1,
-                            }
-                          : {
-                              partId: e.target.value,
-                              deviceId: "",
-                              quantity: 1,
-                            },
-                      )
+                      changeLine(line.key, {
+                        deviceId: e.target.value,
+                        quantity: 1,
+                      })
                     }
                   />
                   <Input
                     label="Mã tài sản / Serial"
                     readOnly
-                    value={
-                      line.kind === "DEVICE"
-                        ? [device?.assetCode, device?.serial]
-                            .filter(Boolean)
-                            .join(" / ")
-                        : (part?.partId.code ?? "")
-                    }
+                    value={[device?.assetCode, device?.serial]
+                      .filter(Boolean)
+                      .join(" / ")}
                   />
                   <Input
                     label="Số lượng *"
@@ -787,9 +700,9 @@ export function IssuePage() {
                     type="number"
                     min={1}
                     step={1}
-                    max={line.kind === "PART" ? part?.quantity : 1}
+                    max={1}
                     onInvalid={() => setValidationAttempted(true)}
-                    readOnly={line.kind === "DEVICE"}
+                    readOnly
                     value={line.quantity}
                     onChange={(e) =>
                       changeLine(line.key, { quantity: Number(e.target.value) })
@@ -798,11 +711,7 @@ export function IssuePage() {
                   <Input
                     label="Đơn vị tính"
                     readOnly
-                    value={
-                      line.kind === "DEVICE"
-                        ? "Chiếc"
-                        : (part?.partId.unitId?.name ?? "")
-                    }
+                    value="Chiếc"
                   />
                   <Select
                     label="Tình trạng khi giao *"
@@ -823,11 +732,6 @@ export function IssuePage() {
                       changeLine(line.key, { note: e.target.value })
                     }
                   />
-                  {line.kind === "PART" && part && (
-                    <p className="text-sm text-muted-foreground md:col-span-4">
-                      Tồn khả dụng: {part.quantity} {part.partId.unitId?.name}
-                    </p>
-                  )}
                   {rowError && (
                     <p
                       id={`issue-line-${line.key}`}

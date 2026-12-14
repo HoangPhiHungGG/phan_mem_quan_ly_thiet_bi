@@ -7,7 +7,6 @@ import {
   PartSchema,
 } from "../equipment/equipment.schemas";
 import { Warehouse, WarehouseSchema } from "../identity/identity.schemas";
-import { InventoryController } from "./inventory.controller";
 import {
   AssetTransaction,
   AssetTransactionSchema,
@@ -18,7 +17,6 @@ import {
 } from "./inventory.schemas";
 import { WarehouseViewService } from "./warehouse-view.service";
 import { WarehouseViewController } from "./warehouse-view.controller";
-import { InventoryService } from "./inventory.service";
 @Module({
   imports: [
     MongooseModule.forFeature([
@@ -30,7 +28,7 @@ import { InventoryService } from "./inventory.service";
       { name: Warehouse.name, schema: WarehouseSchema },
     ]),
   ],
-  controllers: [InventoryController, WarehouseViewController],
-  providers: [InventoryService, WarehouseViewService],
+  controllers: [WarehouseViewController],
+  providers: [WarehouseViewService],
 })
 export class InventoryModule {}

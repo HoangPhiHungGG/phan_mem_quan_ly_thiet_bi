@@ -14,17 +14,20 @@ import { AuthService } from "../auth/auth.service";
 import type { CurrentActor } from "../auth/auth.types";
 import { hashPassword } from "../auth/password";
 import { AuditLog } from "../auth/auth.schemas";
-import { Keeper } from "../catalog/catalog.schemas";
+import { Keeper, Position } from "../catalog/catalog.schemas";
 import type {
   AssignRoleDto,
+  AssignUserRoleDto,
   CreateDepartmentDto,
   CreateRoleDto,
   CreateUserDto,
   CreateWarehouseDto,
   ListQueryDto,
   ResetPasswordDto,
+  UpdateDepartmentDto,
   UpdateRoleDto,
   UpdateUserDto,
+  UpdateUserStatusDto,
   UpdateWarehouseDto,
 } from "./identity.dto";
 import {
@@ -54,6 +57,7 @@ export class IdentityService implements OnModuleInit {
     @InjectModel(BootstrapLock.name)
     private readonly bootstrapLocks: Model<BootstrapLock>,
     @InjectModel(Keeper.name) private readonly keepers: Model<Keeper>,
+    @InjectModel(Position.name) private readonly positions: Model<Position>,
     @InjectModel(AuditLog.name) private readonly auditLogs: Model<AuditLog>,
     @InjectConnection() private readonly connection: Connection,
     private readonly auth: AuthService,
@@ -88,8 +92,6 @@ export class IdentityService implements OnModuleInit {
           "warehouses.read",
           "catalog.read",
           "devices.read",
-          "parts.read",
-          "parts.manage",
           "receipts.read",
           "receipts.manage",
           "operations.read",
@@ -106,7 +108,6 @@ export class IdentityService implements OnModuleInit {
         description: "Thực hiện các nghiệp vụ được giao",
         permissions: [
           "devices.read",
-          "parts.read",
           "operations.read",
           "operations.manage",
           "repair.view",
@@ -121,7 +122,6 @@ export class IdentityService implements OnModuleInit {
           "dashboard.view",
           "catalog.read",
           "devices.read",
-          "parts.read",
           "receipts.read",
           "operations.read",
           "repair.view",
@@ -985,6 +985,95 @@ export class IdentityService implements OnModuleInit {
         parentId: input.parentId,
       }),
     };
+  }
+
+  async updateDepartment(
+    id: string,
+    input: UpdateDepartmentDto,
+    actor: CurrentActor,
+  ) {
+    if (!Types.ObjectId.isValid(id))
+      throw new NotFoundException({ code: "DEPARTMENT_NOT_FOUND" });
+    const dept = await this.departments.findById(id).exec();
+    if (!dept) throw new NotFoundException({ code: "DEPARTMENT_NOT_FOUND" });
+
+    // If changing parentId, validate it's not self and is active
+    if (input.parentId !== undefined) {
+      if (input.parentId && input.parentId === id)
+        throw new BadRequestException({ code: "DEPARTMENT_PARENT_SELF" });
+      if (input.parentId) await this.assertActiveDepartment(input.parentId);
+    }
+
+    // If changing managerKeeperId, validate
+    if (input.managerKeeperId !== undefined && input.managerKeeperId) {
+      const keeperExists = await this.keepers.exists({
+        _id: input.managerKeeperId,
+        isActive: true,
+      });
+      if (!keeperExists)
+        throw new BadRequestException({ code: "KEEPER_REFERENCE_INVALID" });
+    }
+
+    const update: Record<string, unknown> = {};
+    if (input.code !== undefined) update.code = input.code.trim().toUpperCase();
+    if (input.name !== undefined) update.name = input.name.trim();
+    if (input.description !== undefined)
+      update.description = input.description.trim() || undefined;
+    if (input.parentId !== undefined)
+      update.parentId = input.parentId || undefined;
+    if (input.managerKeeperId !== undefined)
+      update.managerKeeperId = input.managerKeeperId || undefined;
+    if (input.isActive !== undefined) update.isActive = input.isActive;
+
+    const item = await this.departments
+      .findByIdAndUpdate(id, { $set: update }, { new: true })
+      .lean()
+      .exec();
+    if (!item) throw new NotFoundException({ code: "DEPARTMENT_NOT_FOUND" });
+    await this.audit.write({
+      actorUserId: actor.userId,
+      action: "DEPARTMENT_UPDATED",
+      entityType: "Department",
+      entityId: item._id,
+      outcome: "SUCCESS",
+    });
+    return { data: item };
+  }
+
+  async removeDepartment(id: string, actor: CurrentActor) {
+    if (!Types.ObjectId.isValid(id))
+      throw new NotFoundException({ code: "DEPARTMENT_NOT_FOUND" });
+
+    // Check references: positions, keepers, warehouses, users, sub-departments
+    const checks = await Promise.all([
+      this.positions.countDocuments({ departmentId: id }),
+      this.keepers.countDocuments({ departmentId: id }),
+      this.warehouses.countDocuments({ departmentId: id }),
+      this.users.countDocuments({ primaryDepartmentId: id }),
+      this.departments.countDocuments({ parentId: id }),
+    ]);
+
+    const totalRefs = checks.reduce((sum, c) => sum + c, 0);
+    if (totalRefs > 0) {
+      throw new ConflictException({
+        code: "DEPARTMENT_IN_USE",
+        message:
+          "Phòng ban đang được sử dụng bởi chức vụ, nhân viên, kho, tài khoản hoặc phòng ban con. Hãy chuyển hoặc ngừng hoạt động trước khi xóa.",
+      });
+    }
+
+    const result = await this.departments.deleteOne({ _id: id }).exec();
+    if (result.deletedCount === 0)
+      throw new NotFoundException({ code: "DEPARTMENT_NOT_FOUND" });
+
+    await this.audit.write({
+      actorUserId: actor.userId,
+      action: "DEPARTMENT_DELETED",
+      entityType: "Department",
+      entityId: new Types.ObjectId(id),
+      outcome: "SUCCESS",
+    });
+    return { data: { id } };
   }
 
   async listWarehouses() {

@@ -273,7 +273,7 @@ integration("Operations API with real MongoDB transactions", () => {
   it("creates an unfinished issue without changing assets or inventory, and reads persistent detail/list", async () => {
     const row = await create(mixed());
     expect(row.status).toBe("PENDING");
-    expect(row.code).toMatch(/^ISSUE-\d{8}-\d{3,}$/);
+    expect(row.code).toMatch(/^XUẤT-\d{8}-\d{3,}$/);
     expect((await devices.findById(deviceIds[0]))?.usageStatus).toBe(
       "IN_STOCK",
     );

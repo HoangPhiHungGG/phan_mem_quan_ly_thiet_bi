@@ -42,12 +42,6 @@ export class RepairsController {
     return this.service.eligibleDevices();
   }
 
-  @Get("eligible-part-serials")
-  @RequirePermissions("repair.view")
-  eligiblePartSerials() {
-    return this.service.eligiblePartSerials();
-  }
-
   @Get("device/:deviceId/history")
   @RequirePermissions("repair.view")
   deviceHistory(@Param("deviceId") deviceId: string) {

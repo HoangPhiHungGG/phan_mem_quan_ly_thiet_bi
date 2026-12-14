@@ -227,6 +227,10 @@ export function LiquidationPage() {
     }
   };
   const openEditor = (row: Row | "new") => {
+    if (row !== "new" && row.lines.some((line) => line.kind !== "DEVICE")) {
+      setError("Phiếu cũ có tài sản ngoài phạm vi nên chỉ xem được.");
+      return;
+    }
     setEditor(row);
     setWarehouseId(row === "new" ? "" : row.warehouseId._id);
     setLines(
@@ -243,27 +247,16 @@ export function LiquidationPage() {
           })),
     );
   };
-  const options = (line: EditLine) =>
-    line.kind === "DEVICE"
-      ? [
-          ...eligible.devices.map((d) => ({
-            value: d._id,
-            label: `${d.assetCode} · ${d.modelId?.name ?? "Thiết bị"}${d.serial ? ` · ${d.serial}` : ""}`,
-          })),
-          ...eligible.repairs.map((r) => ({
-            value: r.deviceId._id,
-            label: `${r.deviceId.assetCode} · Không thể sửa (${r.code})`,
-          })),
-        ]
-      : line.kind === "PART"
-        ? eligible.balances.map((b) => ({
-            value: b.partId._id,
-            label: `${b.partId.code} · ${b.partId.name} · tồn ${b.quantity}`,
-          }))
-        : eligible.serials.map((s) => ({
-            value: s._id,
-            label: `${s.partId.code} · ${s.partId.name} · ${s.serial}`,
-          }));
+  const options = (_line: EditLine) => [
+    ...eligible.devices.map((d) => ({
+      value: d._id,
+      label: `${d.assetCode} · ${d.modelId?.name ?? "Thiết bị"}${d.serial ? ` · ${d.serial}` : ""}`,
+    })),
+    ...eligible.repairs.map((r) => ({
+      value: r.deviceId._id,
+      label: `${r.deviceId.assetCode} · Không thể sửa (${r.code})`,
+    })),
+  ];
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -282,19 +275,11 @@ export function LiquidationPage() {
           (r) => r.deviceId._id === line.targetId,
         );
         return {
-          kind: line.kind,
-          deviceId: line.kind === "DEVICE" ? line.targetId : undefined,
-          partId:
-            line.kind === "PART"
-              ? line.targetId
-              : line.kind === "PART_SERIAL"
-                ? eligible.serials.find((s) => s._id === line.targetId)?.partId
-                    ._id
-                : undefined,
-          partSerialId: line.kind === "PART_SERIAL" ? line.targetId : undefined,
+          kind: "DEVICE",
+          deviceId: line.targetId,
           repairId:
             line.kind === "DEVICE" ? line.repairId || repair?._id : undefined,
-          quantity: line.kind === "PART" ? line.quantity : 1,
+          quantity: 1,
           liquidationValue: line.liquidationValue,
           reason: line.reason || undefined,
           note: line.note || undefined,
@@ -699,27 +684,7 @@ export function LiquidationPage() {
                   key={i}
                   className="grid gap-2 rounded-md bg-muted/40 p-3 sm:grid-cols-[1.2fr_2fr_.6fr_1fr_1.5fr_auto]"
                 >
-                  <Select
-                    label="Loại"
-                    value={line.kind}
-                    options={Object.entries(kindLabels).map(
-                      ([value, label]) => ({ value, label }),
-                    )}
-                    onChange={(e) =>
-                      setLines((x) =>
-                        x.map((v, n) =>
-                          n === i
-                            ? {
-                                ...v,
-                                kind: e.target.value as EditLine["kind"],
-                                targetId: "",
-                                quantity: 1,
-                              }
-                            : v,
-                        ),
-                      )
-                    }
-                  />
+                  <p className="self-center text-sm font-medium">Thiết bị</p>
                   <Select
                     label="Tài sản *"
                     value={line.targetId}
@@ -738,17 +703,8 @@ export function LiquidationPage() {
                     label="Số lượng"
                     type="number"
                     min={1}
-                    disabled={line.kind !== "PART"}
-                    value={line.kind === "PART" ? line.quantity : 1}
-                    onChange={(e) =>
-                      setLines((x) =>
-                        x.map((v, n) =>
-                          n === i
-                            ? { ...v, quantity: Number(e.target.value) }
-                            : v,
-                        ),
-                      )
-                    }
+                    disabled
+                    value={1}
                   />
                   <Input
                     label="Giá trị thanh lý"
