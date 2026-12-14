@@ -46,6 +46,7 @@ type Role = {
 type Assignment = { _id: string; roleId: Role };
 type UserRow = {
   id: string;
+  employeeId?: string;
   employeeCode: string;
   displayName: string;
   email: string;
@@ -117,6 +118,8 @@ export default function UsersAdminPage() {
     [roles, setRoles] = useState<Role[]>([]),
     [departments, setDepartments] = useState<Ref[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]),
+    [editEmployees, setEditEmployees] = useState<Employee[]>([]),
+    [employeeOptionsLoading, setEmployeeOptionsLoading] = useState(false),
     [groups, setGroups] = useState<PermissionGroup[]>([]),
     [audits, setAudits] = useState<AuditRow[]>([]);
   const [meta, setMeta] = useState<Meta>({
@@ -223,6 +226,22 @@ export default function UsersAdminPage() {
       showError(error);
     }
   }
+  async function openEdit(row: UserRow) {
+    setEditingUser(row);
+    setEditEmployees([]);
+    if (!can("users.update", "users.manage")) return;
+    setEmployeeOptionsLoading(true);
+    try {
+      const response = await apiFetch<{ data: Employee[] }>(
+        `/api/users/${row.id}/eligible-employees`,
+      );
+      setEditEmployees(response.data);
+    } catch (error) {
+      showError(error);
+    } finally {
+      setEmployeeOptionsLoading(false);
+    }
+  }
   function showError(error: unknown) {
     setMessage(
       error instanceof Error ? error.message : "Yêu cầu không thành công.",
@@ -262,6 +281,10 @@ export default function UsersAdminPage() {
         method: "PATCH",
         body: JSON.stringify({
           email: data.get("email"),
+          ...(data.get("employeeId") &&
+          data.get("employeeId") !== editingUser.employeeId
+            ? { employeeId: data.get("employeeId") }
+            : {}),
         }),
       });
       setEditingUser(null);
@@ -440,7 +463,7 @@ export default function UsersAdminPage() {
                 void load();
               }}
               openCreate={openCreate}
-              edit={setEditingUser}
+              edit={openEdit}
               assign={setAssigningUser}
               changeStatus={changeStatus}
               reset={setResetUser}
@@ -532,7 +555,7 @@ export default function UsersAdminPage() {
             </div>
             <p className="text-sm">
               Chỉ tài khoản chưa phát sinh lịch sử nghiệp vụ mới có thể xóa.
-              Nhập <b>XÓA</b> để xác nhận.
+              Nhập <b>XOÁ</b> để xác nhận.
             </p>
             <input
               className={inputClass}
@@ -563,8 +586,11 @@ export default function UsersAdminPage() {
       >
         {editingUser && (
           <UserForm
+            key={editingUser.id}
             user={editingUser}
             groups={groups}
+            employees={editEmployees}
+            employeesLoading={employeeOptionsLoading}
             busy={busy}
             submit={saveUser}
             editable={can("users.update", "users.manage")}
@@ -779,14 +805,14 @@ function Accounts({
                       (assignment) =>
                         assignment.roleId?.code === "SYSTEM_ADMIN",
                     ) && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => assign(row)}
-                    >
-                      Sửa vai trò
-                    </Button>
-                  )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => assign(row)}
+                      >
+                        Sửa vai trò
+                      </Button>
+                    )}
                   {permissions.lock && row.status === "ACTIVE" && (
                     <Button
                       size="sm"
@@ -851,37 +877,59 @@ function Accounts({
                     >
                       {(close) => (
                         <>
-                        {permissions.edit && (
-                          <DropdownItem onClick={() => { close(); edit(row); }}>
-                            Sửa thông tin tài khoản
-                          </DropdownItem>
-                        )}
-                        <DropdownItem onClick={() => { close(); edit(row); }}>
-                          Xem quyền
-                        </DropdownItem>
-                        {permissions.reset && (
-                          <DropdownItem icon={<KeyRound />} onClick={() => { close(); reset(row); }}>
-                            Reset mật khẩu
-                          </DropdownItem>
-                        )}
-                        {permissions.activate &&
-                          row.id !== me &&
-                          ["ACTIVE", "LOCKED"].includes(row.status) && (
+                          {permissions.edit && (
                             <DropdownItem
-                              onClick={() => { close(); changeStatus(row, "deactivate"); }}
+                              onClick={() => {
+                                close();
+                                edit(row);
+                              }}
                             >
-                              Vô hiệu hóa tài khoản
+                              Sửa thông tin tài khoản
                             </DropdownItem>
                           )}
-                        {permissions.activate &&
-                          row.id !== me &&
-                          ["INACTIVE", "DISABLED"].includes(row.status) && (
+                          <DropdownItem
+                            onClick={() => {
+                              close();
+                              edit(row);
+                            }}
+                          >
+                            Xem quyền
+                          </DropdownItem>
+                          {permissions.reset && (
                             <DropdownItem
-                              onClick={() => { close(); changeStatus(row, "activate"); }}
+                              icon={<KeyRound />}
+                              onClick={() => {
+                                close();
+                                reset(row);
+                              }}
                             >
-                              Kích hoạt lại
+                              Reset mật khẩu
                             </DropdownItem>
                           )}
+                          {permissions.activate &&
+                            row.id !== me &&
+                            ["ACTIVE", "LOCKED"].includes(row.status) && (
+                              <DropdownItem
+                                onClick={() => {
+                                  close();
+                                  changeStatus(row, "deactivate");
+                                }}
+                              >
+                                Vô hiệu hóa tài khoản
+                              </DropdownItem>
+                            )}
+                          {permissions.activate &&
+                            row.id !== me &&
+                            ["INACTIVE", "DISABLED"].includes(row.status) && (
+                              <DropdownItem
+                                onClick={() => {
+                                  close();
+                                  changeStatus(row, "activate");
+                                }}
+                              >
+                                Kích hoạt lại
+                              </DropdownItem>
+                            )}
                         </>
                       )}
                     </DropdownMenu>
@@ -1115,16 +1163,24 @@ function CreateForm({
 function UserForm({
   user,
   groups,
+  employees,
+  employeesLoading,
   busy,
   submit,
   editable,
 }: {
   user: UserRow;
   groups: PermissionGroup[];
+  employees: Employee[];
+  employeesLoading: boolean;
   busy: boolean;
   submit(e: FormEvent<HTMLFormElement>): void;
   editable: boolean;
 }) {
+  const [employeeId, setEmployeeId] = useState(user.employeeId ?? "");
+  const selectedEmployee = employees.find(
+    (employee) => employee._id === employeeId,
+  );
   const effectivePermissions = new Set(
     user.assignments.flatMap(
       (assignment) => assignment.roleId?.permissions ?? [],
@@ -1139,22 +1195,38 @@ function UserForm({
     }))
     .filter((group) => group.permissions.length > 0);
   const legacyLabels = [
-    { code: "account.read.self", module: "Tài khoản", label: "Xem thông tin cá nhân" },
+    {
+      code: "account.read.self",
+      module: "Tài khoản",
+      label: "Xem thông tin cá nhân",
+    },
     { code: "users.read", module: "Quản trị", label: "Xem tài khoản" },
     { code: "users.manage", module: "Quản trị", label: "Quản lý tài khoản" },
     { code: "roles.read", module: "Quản trị", label: "Xem vai trò" },
   ];
   for (const permission of legacyLabels) {
     if (!effectivePermissions.has(permission.code)) continue;
-    const group = effectiveGroups.find((item) => item.module === permission.module);
+    const group = effectiveGroups.find(
+      (item) => item.module === permission.module,
+    );
     if (group) group.permissions.push(permission);
-    else effectiveGroups.push({ module: permission.module, permissions: [permission] });
+    else
+      effectiveGroups.push({
+        module: permission.module,
+        permissions: [permission],
+      });
   }
   return (
     <form onSubmit={submit} className="space-y-4">
       <div className="grid gap-3 rounded-md bg-muted/50 p-3 sm:grid-cols-2">
-        <Read label="Mã nhân viên" value={user.employeeCode} />
-        <Read label="Họ tên" value={user.displayName} />
+        <Read
+          label="Mã nhân viên"
+          value={selectedEmployee?.employeeCode ?? user.employeeCode}
+        />
+        <Read
+          label="Họ tên"
+          value={selectedEmployee?.displayName ?? user.displayName}
+        />
         <Read label="Trạng thái" value={statuses[user.status]} />
       </div>
       <Field label="Email đăng nhập">
@@ -1167,6 +1239,35 @@ function UserForm({
           disabled={!editable}
         />
       </Field>
+      {editable && (
+        <Field label="Nhân viên gắn với tài khoản">
+          {employeesLoading ? (
+            <p className="text-sm text-muted-foreground">
+              Đang tải danh sách nhân viên...
+            </p>
+          ) : (
+            <select
+              className={inputClass}
+              name="employeeId"
+              value={employeeId}
+              onChange={(event) => setEmployeeId(event.target.value)}
+            >
+              {!user.employeeId && (
+                <option value="">Tài khoản chưa gắn nhân viên</option>
+              )}
+              {employees.map((employee) => (
+                <option key={employee._id} value={employee._id}>
+                  {employee.employeeCode} · {employee.displayName}
+                  {employee._id === user.employeeId ? " (hiện tại)" : ""}
+                </option>
+              ))}
+            </select>
+          )}
+          <p className="mt-1 text-xs text-muted-foreground">
+            Khi đổi nhân viên, mã nhân viên, họ tên và bộ phận trên tài khoản sẽ được cập nhật theo hồ sơ nhân viên.
+          </p>
+        </Field>
+      )}
       <div>
         <p className="mb-2 text-sm font-medium">Quyền hiệu lực hiện tại</p>
         <div className="max-h-56 space-y-3 overflow-y-auto rounded-md border p-3">
@@ -1200,10 +1301,13 @@ function UserForm({
           )}
         </div>
         <p className="mt-1 text-xs text-muted-foreground">
-          Quyền được cấp theo vai trò. Chọn “Sửa vai trò” để thay đổi quyền của tài khoản.
+          Quyền được cấp theo vai trò. Chọn “Sửa vai trò” để thay đổi quyền của
+          tài khoản.
         </p>
       </div>
-      {editable && <Button disabled={busy}>Lưu thay đổi</Button>}
+      {editable && (
+        <Button disabled={busy || employeesLoading}>Lưu thay đổi</Button>
+      )}
     </form>
   );
 }
@@ -1441,9 +1545,7 @@ function RoleForm({
                       }
                     }}
                   />
-                  <span>
-                    {p.label}
-                  </span>
+                  <span>{p.label}</span>
                 </label>
               ))}
             </div>

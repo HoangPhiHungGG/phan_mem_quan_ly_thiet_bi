@@ -261,6 +261,48 @@ export class IdentityService implements OnModuleInit {
     return { data };
   }
 
+  async eligibleEmployeesForUser(userId: string) {
+    if (!Types.ObjectId.isValid(userId))
+      throw new NotFoundException({ code: "RESOURCE_NOT_FOUND" });
+    const user = await this.users.findById(userId).exec();
+    if (!user) throw new NotFoundException({ code: "RESOURCE_NOT_FOUND" });
+
+    const linkedByOtherUsers = await this.users.distinct("employeeId", {
+      _id: { $ne: user._id },
+      employeeId: { $exists: true, $ne: null },
+    });
+    const data = await this.keepers
+      .find({
+        _id: { $nin: linkedByOtherUsers },
+        employeeCode: { $exists: true, $ne: "" },
+        isActive: true,
+        status: { $ne: "RESIGNED" },
+      })
+      .select("employeeCode displayName departmentId positionId isActive status")
+      .populate("departmentId", "code name")
+      .populate("positionId", "code name")
+      .sort({ displayName: 1 })
+      .limit(500)
+      .lean()
+      .exec();
+
+    const currentEmployeeId = user.employeeId?.toString();
+    if (
+      currentEmployeeId &&
+      !data.some((employee) => String(employee._id) === currentEmployeeId)
+    ) {
+      const currentEmployee = await this.keepers
+        .findById(currentEmployeeId)
+        .select("employeeCode displayName departmentId positionId isActive status")
+        .populate("departmentId", "code name")
+        .populate("positionId", "code name")
+        .lean()
+        .exec();
+      if (currentEmployee) data.unshift(currentEmployee);
+    }
+    return { data };
+  }
+
   async createUser(input: CreateUserDto, actor: CurrentActor) {
     const [employee, role] = await Promise.all([
       this.keepers
@@ -412,15 +454,47 @@ export class IdentityService implements OnModuleInit {
       throw new NotFoundException({ code: "RESOURCE_NOT_FOUND" });
     const user = await this.users.findById(id).exec();
     if (!user) throw new NotFoundException({ code: "RESOURCE_NOT_FOUND" });
+    const previousEmployeeId = user.employeeId?.toString();
+    let employeeChanged = false;
     try {
+      if (input.employeeId && input.employeeId !== previousEmployeeId) {
+        const employee = await this.keepers.findOne({
+          _id: input.employeeId,
+          isActive: true,
+          status: { $ne: "RESIGNED" },
+          employeeCode: { $exists: true, $ne: "" },
+        }).exec();
+        if (!employee)
+          throw new BadRequestException({ code: "EMPLOYEE_REFERENCE_INVALID" });
+        if (
+          await this.users.exists({
+            _id: { $ne: user._id },
+            employeeId: employee._id,
+          })
+        ) {
+          throw new ConflictException({ code: "EMPLOYEE_ALREADY_HAS_ACCOUNT" });
+        }
+        user.employeeId = employee._id;
+        user.employeeCode = employee.employeeCode!.trim();
+        user.employeeCodeNormalized = employee.employeeCode!.trim().toUpperCase();
+        user.displayName = employee.displayName.trim();
+        user.primaryDepartmentId = employee.departmentId;
+        employeeChanged = true;
+      }
       if (input.email) {
         user.email = input.email.trim();
         user.emailNormalized = input.email.trim().toLowerCase();
-        await user.save();
       }
+      if (input.email || employeeChanged) await user.save();
     } catch (error) {
+      if (error instanceof BadRequestException || error instanceof ConflictException)
+        throw error;
       if (this.isDuplicate(error))
-        throw new ConflictException({ code: "USER_ALREADY_EXISTS" });
+        throw new ConflictException({
+          code: employeeChanged
+            ? "EMPLOYEE_ALREADY_HAS_ACCOUNT"
+            : "USER_ALREADY_EXISTS",
+        });
       throw error;
     }
     await this.audit.write({
@@ -431,6 +505,9 @@ export class IdentityService implements OnModuleInit {
       outcome: "SUCCESS",
       metadata: {
         emailChanged: Boolean(input.email),
+        employeeChanged,
+        previousEmployeeId,
+        employeeId: user.employeeId?.toString(),
       },
     });
     return this.getUser(id, actor);

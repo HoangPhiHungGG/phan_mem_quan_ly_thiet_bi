@@ -56,6 +56,13 @@ export class IdentityController {
     return this.identity.eligibleEmployees(q);
   }
 
+  @Get("users/:id/eligible-employees")
+  @RequirePermissions("users.update")
+  @ApiOperation({ summary: "Nhân viên có thể gắn với tài khoản" })
+  eligibleEmployeesForUser(@Param("id") id: string) {
+    return this.identity.eligibleEmployeesForUser(id);
+  }
+
   @Patch("users/:id")
   @RequirePermissions("users.update")
   @ApiOperation({ summary: "Cập nhật thông tin đăng nhập của tài khoản" })
